@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.30.0-beta.2"
+VERSION = "1.30.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -897,11 +897,9 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
-    ("1.30.0-beta.2", "2026-12-16", [
-        "[improved] Check for a new version from anywhere: click the version number in the top-left corner. It "
-        "says \"checking…\", then \"up to date ✓\" or shows the Update button.",
-    ]),
-    ("1.30.0-beta.1", "2026-12-16", [
+    ("1.30.0", "2026-12-16", [
+        "[new] Check for a new version from anywhere: click the version number in the top-left corner. It says "
+        "\"checking…\", then \"up to date ✓\" or shows the Update button.",
         "[new] Choose how often Lorekeeper checks GitHub for a new version: every 1, 3, 6 (the default), 12 or 24 "
         "hours, in Settings > About next to Check GitHub for new versions. It still checks a minute after "
         "starting, and Settings shows when it checked last and when it checks next.",

@@ -62,11 +62,19 @@ print(f"wrote dist/latest.json and dist/release-notes.md for {ver}")
 PY
 if [[ $PUBLISH == 1 ]]; then
   git diff --quiet && git diff --cached --quiet || { echo "Commit your changes before publishing."; exit 1; }
-  git tag -a "v$VER" -m "Lorekeeper $VER" 2>/dev/null || echo "(tag v$VER already exists)"
-  git push origin "v$VER"
+  # The release is made from the commit you have, so it has to be on GitHub already (git pull, not local edits)
+  git fetch -q origin
+  HEAD_SHA=$(git rev-parse HEAD)
+  if ! git branch -r --contains "$HEAD_SHA" | grep -q .; then
+    echo "This commit isn't on GitHub yet. Run 'git pull' (or push your commit) first."; exit 1
+  fi
+  if gh release view "v$VER" >/dev/null 2>&1; then
+    echo "There's already a release v$VER on GitHub. Change VERSION in lorekeeper.py for a new one."; exit 1
+  fi
   if [[ $BETA == 1 ]]; then KIND=(--prerelease --latest=false); TITLE="Lorekeeper $VER (beta)"
   else KIND=(--latest); TITLE="Lorekeeper $VER"; fi
+  # gh makes the v<version> tag on GitHub, on this exact commit (no local tag, so no git name/email needed)
   gh release create "v$VER" dist/Lorekeeper-Linux-"$VER".zip dist/Lorekeeper-Windows-"$VER".zip dist/latest.json \
-    --title "$TITLE" --notes-file dist/release-notes.md "${KIND[@]}"
+    --target "$HEAD_SHA" --title "$TITLE" --notes-file dist/release-notes.md "${KIND[@]}"
   echo "Published $TITLE: https://github.com/alphapayne/EQLegends_Lorekeeper/releases/tag/v$VER"
 fi

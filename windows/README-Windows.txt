@@ -27,7 +27,7 @@ GETTING STARTED (and every update)
    or paste the path.
 
 Updates: Lorekeeper checks GitHub for a new release a minute after it
-starts and every 6 hours. When one is out, an "Update 1.x -> 1.y" button
+starts and every 6 hours (1, 3, 12 or 24 in Settings > About). When one is out, an "Update 1.x -> 1.y" button
 appears at the top; click it and confirm, and Lorekeeper downloads it,
 checks it against its published SHA-256 checksum, installs it, restarts
 and reloads its window by itself. (Settings > About has "Check now" and a

@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.29.0"
+VERSION = "1.30.0-beta.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -758,7 +758,8 @@ DEFAULT_CONFIG = {
     "pet_owners": {},
     "group_members": [],             # names seen joining your current group (from the log)
     "loot_watch": [],
-    "update_online": True,           # check GitHub for a newer version (every 6 hours)
+    "update_online": True,           # check GitHub for a newer version
+    "update_every_hours": 6,         # how often: 1, 3, 6, 12 or 24 hours (and a minute after starting)
     "update_channel": "stable",      # "stable": official releases only; "beta": test versions too
     "spawn_watch": {},               # {lower name: {"name": shown name}}: alert when this enemy shows up in your log
     "spawn_watch_repeat": 30,        # seconds between reminders while it's up and you aren't fighting it
@@ -781,7 +782,7 @@ RESET_GROUPS = {
                   "spell_timers"],
     "alerts": ["alerts"],
     "spell_lists": ["spell_lists"],
-    "options": ["merge_pets", "encounter_gap", "app_window", "hide_bystander_fights", "update_online", "update_channel"],
+    "options": ["merge_pets", "encounter_gap", "app_window", "hide_bystander_fights", "update_online", "update_channel", "update_every_hours"],
     "a11y": ["a11y"],
     "loot": ["loot_watch", "track_items"],
     "spawn": ["spawn_watch", "spawn_watch_repeat", "spawn_watch_after_death"],
@@ -896,6 +897,11 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.30.0-beta.1", "2026-12-16", [
+        "[new] Choose how often Lorekeeper checks GitHub for a new version: every 1, 3, 6 (the default), 12 or 24 "
+        "hours, in Settings > About next to Check GitHub for new versions. It still checks a minute after "
+        "starting, and Settings shows when it checked last and when it checks next.",
+    ]),
     ("1.29.0", "2026-12-16", [
         "[new] Beta channel: tick Join the beta in Settings > About to get test versions of new features before "
         "they're official. Lorekeeper then offers whichever is newer, the latest beta or the latest official "
@@ -1303,7 +1309,7 @@ class OnlineUpdate:
     """New versions from GitHub: reads latest.json from the newest release ({"version", "date", "notes",
     "assets": {"linux"|"windows": {"name", "url", "sha256", "size"}}}), and on request downloads the zip for
     this system, checks its SHA-256 and installs it the same way as a zip from Downloads."""
-    EVERY = 6 * 3600
+    EVERY = 6 * 3600   # default; Settings can change it (update_every_hours)
 
     def __init__(self):
         self.info = None        # the newest release, when it's newer than this copy
@@ -1313,6 +1319,7 @@ class OnlineUpdate:
         self.job = {"state": "idle"}   # idle / downloading / installing / error
         self.lock = threading.Lock()
         self.channel = "stable"
+        self.every = self.EVERY
 
     @staticmethod
     def _get(url, timeout=20):
@@ -1337,12 +1344,13 @@ class OnlineUpdate:
             raise ValueError("no release has been published yet")
         return best[1]
 
-    def check(self, force=False, channel="stable"):
+    def check(self, force=False, channel="stable", every=None):
         with self.lock:
             if channel != self.channel:
                 self.channel, force = channel, True   # just joined or left the beta: look again now
                 self.info = self.latest = None
-            if not force and time.time() - self.checked < self.EVERY:
+            self.every = every or self.every
+            if not force and time.time() - self.checked < self.every:
                 return
             self.checked = time.time()
         try:
@@ -1369,6 +1377,7 @@ class OnlineUpdate:
 
     def view(self):
         return {"enabled": True, "channel": self.channel, "checked": self.checked or None, "error": self.error,
+                "every": self.every,
                 "beta": bool((self.info or {}).get("beta")),
                 "latest": (self.latest or {}).get("version"), "newer": bool(self.info),
                 "version": (self.info or {}).get("version"), "notes": (self.info or {}).get("notes") or [],
@@ -1439,6 +1448,16 @@ class OnlineUpdate:
 
 
 ONLINE = OnlineUpdate()
+UPDATE_EVERY_CHOICES = (1, 3, 6, 12, 24)
+
+
+def update_every(cfg):
+    """Seconds between update checks, from Settings (1, 3, 6, 12 or 24 hours)."""
+    try:
+        h = int(cfg.get("update_every_hours") or 6)
+    except (TypeError, ValueError):
+        h = 6
+    return (h if h in UPDATE_EVERY_CHOICES else 6) * 3600
 
 
 def linux_update_install(path):
@@ -5499,7 +5518,9 @@ class Handler(BaseHTTPRequestHandler):
                 if e.cfg.get("update_online", True):
                     ch = "beta" if e.cfg.get("update_channel") == "beta" else "stable"
                     if q.get("online") == "1" or ch != ONLINE.channel:
-                        ONLINE.check(force=True, channel=ch)
+                        ONLINE.check(force=True, channel=ch, every=update_every(e.cfg))
+                    else:
+                        ONLINE.every = update_every(e.cfg)   # so "next check" reflects a changed setting
                 info["online"] = ONLINE.view() if e.cfg.get("update_online", True) else {"enabled": False}
                 info["project"], info["support"] = PROJECT_URL, SUPPORT_URL
                 return self._send(200, info)
@@ -6349,15 +6370,16 @@ def main():
 
     threading.Thread(target=ticker, daemon=True).start()
 
-    def update_watch():   # GitHub: a minute after starting, then every 6 hours (Settings can turn it off)
+    def update_watch():   # GitHub: a minute after starting, then every 1-24 hours as set (Settings can turn it off)
         time.sleep(60)
         while True:
             try:
                 if engine.cfg.get("update_online", True):
-                    ONLINE.check(channel="beta" if engine.cfg.get("update_channel") == "beta" else "stable")
+                    ONLINE.check(channel="beta" if engine.cfg.get("update_channel") == "beta" else "stable",
+                                 every=update_every(engine.cfg))
             except Exception as exc:
                 print(f"[update] {exc}", file=sys.stderr)
-            time.sleep(600)
+            time.sleep(300)
 
     threading.Thread(target=update_watch, daemon=True).start()
 

@@ -507,6 +507,8 @@ a{color:var(--blue)}
       <span class="muted">Lorekeeper is free and open source (GPLv3). If it helps your raids, a tip on Ko-fi keeps it going, but every feature stays free either way.</span></div>
     <div class="toolbar" style="margin:10px 0 0;flex-wrap:wrap"><label><input type="checkbox" id="set-online-upd"> Check GitHub for new versions</label>
       <button class="btn" id="upd-check">Check now</button><span id="upd-online" class="muted"></span></div>
+    <div class="toolbar" style="margin:10px 0 0;flex-wrap:wrap"><label><input type="checkbox" id="set-beta"> <b>Join the beta</b></label>
+      <span class="muted">Get test versions of new features before they're official (they may have bugs). Leave any time: you stay on the version you have and move on with the next official release.</span></div>
     <div class="toolbar" id="upd-row" style="margin:10px 0 0;display:none"><button class="btn" id="upd-btn">Install update</button><span id="upd-msg" class="muted"></span></div>
     <div class="toolbar" style="margin:10px 0 0"><button class="btn" id="set-reset-all">Reset all settings to defaults</button><span class="muted">Every option, voice and alert. Keeps your log file, learned spell durations, quests, pet links and deleted alerts.</span><span id="set-reset-msg"></span></div>
     <div class="toolbar" style="margin:10px 0 0"><button class="btn" id="set-quit">Quit Lorekeeper</button><span class="muted">Stops Lorekeeper and closes this window; alerts and log tracking stop until you start it again from your shortcut or app menu. (Updates stop and restart it for you.)</span></div></div>
@@ -545,8 +547,8 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.28.0";
-$("#brand-ver").textContent = "v" + UI_VERSION;
+const UI_VERSION = "1.29.0";
+$("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
 const flashTimers = {};
@@ -1573,8 +1575,9 @@ $("#trim-preview").onclick = () => startTrim(true);
 $("#trim-run").onclick = () => { if (confirm("Trim your log now? Close EverQuest first. The original is kept as a compressed backup.")) startTrim(false); };
 
 /* ---- patch notes ---- */
-function verCmp(a, b) {   // "1.18.5" vs "1.19.0"; anything that isn't a version (like "Earlier") sorts oldest
-  const p = v => /^\d/.test(v) ? v.split(".").map(Number) : [-1];
+function verCmp(a, b) {   // "1.18.5" vs "1.19.0", 1.29.0-beta.1 < 1.29.0; anything that isn't a version (like "Earlier") sorts oldest
+  const p = v => { const m = /^(\d+(?:\.\d+)*)(?:-beta\.?(\d+))?/.exec(v || ""); if (!m) return [-1];
+    const n = m[1].split(".").map(Number); while (n.length < 4) n.push(0); return n.concat(m[2] ? [0, +m[2]] : [1, 0]); };
   const x = p(a), y = p(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
   return 0;
@@ -1771,8 +1774,8 @@ function renderOnline(u) {
   if (o.enabled === false) { $("#upd-online").textContent = "Off: Lorekeeper won't look online for new versions."; return; }
   const when = o.checked ? `checked ${new Date(o.checked * 1000).toLocaleString()}` : "not checked yet";
   $("#upd-online").innerHTML = o.error ? `<span class="bad">Couldn't check: ${esc(o.error)}</span> <span class="muted">(${when})</span>`
-    : o.newer ? `<span class="good">Lorekeeper ${esc(o.version)} is available</span> <span class="muted">(${when}) · <a href="${esc(o.page)}" target="_blank" rel="noopener">release page</a></span>`
-    : o.latest ? `Up to date (newest is ${esc(o.latest)}, ${when}).` : when + ".";
+    : o.newer ? `<span class="good">Lorekeeper ${esc(o.version)}${o.beta ? " (beta)" : ""} is available</span> <span class="muted">(${when}) · <a href="${esc(o.page)}" target="_blank" rel="noopener">release page</a></span>`
+    : o.latest ? `Up to date (newest${o.channel === "beta" ? ", betas included," : ""} is ${esc(o.latest)}, ${when}).` : when + ".";
 }
 async function refreshUpdate(online) {
   try { updInfo = await api("/api/update-check" + (online ? "?online=1" : "")); } catch (e) { return; }
@@ -1834,6 +1837,11 @@ async function installUpdate() {   // used by the top-bar button and the one in 
 }
 $("#hdr-update").onclick = installUpdate;
 $("#upd-btn").onclick = installUpdate;
+$("#set-beta").onchange = async () => {
+  cfg.update_channel = $("#set-beta").checked ? "beta" : "stable";
+  await api("/api/config", {update_channel: cfg.update_channel});
+  $("#upd-online").textContent = "Checking…"; await refreshUpdate(true); pollUpdate();
+};
 $("#upd-check").onclick = async () => { $("#upd-online").textContent = "Checking…"; await refreshUpdate(true); pollUpdate(); };
 async function pollUpdate() {   // every 15 s, and when you come back to the window, so a new download shows up quickly
   if (stopped || $("#hdr-update").disabled) return;
@@ -2318,7 +2326,7 @@ async function loadConfig() {
   }
   $("#o-tts").checked = cfg.text_to_speech; $("#o-bsound").checked = cfg.browser_sound;
   renderEnemyNames();
-  $("#set-pets").checked = cfg.merge_pets !== false; $("#set-bystander").checked = cfg.hide_bystander_fights !== false; $("#set-window").checked = cfg.app_window !== false; $("#set-online-upd").checked = cfg.update_online !== false;
+  $("#set-pets").checked = cfg.merge_pets !== false; $("#set-bystander").checked = cfg.hide_bystander_fights !== false; $("#set-window").checked = cfg.app_window !== false; $("#set-online-upd").checked = cfg.update_online !== false; $("#set-beta").checked = cfg.update_channel === "beta";
   $("#set-gap").value = cfg.encounter_gap ?? 5;
   loadVoice(); loadCustomQuests(); setQView(qView); loadSpellOpts();
   $("#l-watch").value = (cfg.loot_watch || []).join(", ");

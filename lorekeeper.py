@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.28.0"
+VERSION = "1.29.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -45,7 +45,8 @@ IS_WIN = os.name == "nt"
 REPO = "alphapayne/EQLegends_Lorekeeper"
 PROJECT_URL = f"https://github.com/{REPO}"
 RELEASES_URL = os.environ.get("LOREKEEPER_RELEASES_URL") or f"{PROJECT_URL}/releases"   # (override: testing)
-UPDATE_FEED = f"{RELEASES_URL}/latest/download/latest.json"
+UPDATE_FEED = f"{RELEASES_URL}/latest/download/latest.json"   # newest official release (never a beta)
+RELEASES_API = os.environ.get("LOREKEEPER_RELEASES_API") or f"https://api.github.com/repos/{REPO}/releases"
 DOWNLOAD_PREFIX = f"{RELEASES_URL}/download/"   # update downloads must come from here
 SUPPORT_URL = "https://ko-fi.com/cazimira"
 if IS_WIN:
@@ -758,6 +759,7 @@ DEFAULT_CONFIG = {
     "group_members": [],             # names seen joining your current group (from the log)
     "loot_watch": [],
     "update_online": True,           # check GitHub for a newer version (every 6 hours)
+    "update_channel": "stable",      # "stable": official releases only; "beta": test versions too
     "spawn_watch": {},               # {lower name: {"name": shown name}}: alert when this enemy shows up in your log
     "spawn_watch_repeat": 30,        # seconds between reminders while it's up and you aren't fighting it
     "spawn_watch_after_death": 15,   # seconds of quiet after it dies (the end of the kill isn't a new spawn)
@@ -779,7 +781,7 @@ RESET_GROUPS = {
                   "spell_timers"],
     "alerts": ["alerts"],
     "spell_lists": ["spell_lists"],
-    "options": ["merge_pets", "encounter_gap", "app_window", "hide_bystander_fights", "update_online"],
+    "options": ["merge_pets", "encounter_gap", "app_window", "hide_bystander_fights", "update_online", "update_channel"],
     "a11y": ["a11y"],
     "loot": ["loot_watch", "track_items"],
     "spawn": ["spawn_watch", "spawn_watch_repeat", "spawn_watch_after_death"],
@@ -894,6 +896,12 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.29.0", "2026-12-16", [
+        "[new] Beta channel: tick Join the beta in Settings > About to get test versions of new features before "
+        "they're official. Lorekeeper then offers whichever is newer, the latest beta or the latest official "
+        "release, through the same Update button. Betas show a BETA badge next to the version. Untick it any "
+        "time: you keep the version you have and move on with the next official release.",
+    ]),
     ("1.28.0", "2026-12-16", [
         "[new] Lorekeeper now lives on GitHub (github.com/alphapayne/EQLegends_Lorekeeper) and updates itself: it "
         "checks for a new release a minute after starting and every 6 hours, and the Update button at the top "
@@ -1189,8 +1197,21 @@ RANK_SINGLE = re.compile(r"(?<=[A-Za-z'`]) [IVX](?=\s*(?:$|[.,!?;:)&]|(?:faded|f
                          r"broke|wore|worn|has worn|landed|resisted|and|on|in|x?\d)\b))")
 
 
+VERSION_RE = r"\d+(?:\.\d+){1,3}(?:-beta\.\d+)?"
+
+
 def _ver_key(v):
-    return tuple(int(x) if x.isdigit() else 0 for x in re.split(r"[.\-]", v or ""))
+    """Sortable version: 1.29.0-beta.1 < 1.29.0-beta.2 < 1.29.0 < 1.29.1."""
+    m = re.match(r"(\d+(?:\.\d+)*)(?:-beta\.?(\d+))?", (v or "").strip().lstrip("v"))
+    if not m:
+        return (0,)
+    nums = [int(x) for x in m.group(1).split(".")][:4]
+    nums += [0] * (4 - len(nums))
+    return tuple(nums) + ((0, int(m.group(2))) if m.group(2) else (1, 0))
+
+
+def is_beta(v):
+    return "-beta" in (v or "")
 
 
 def downloads_dir():
@@ -1291,6 +1312,7 @@ class OnlineUpdate:
         self.checked = 0
         self.job = {"state": "idle"}   # idle / downloading / installing / error
         self.lock = threading.Lock()
+        self.channel = "stable"
 
     @staticmethod
     def _get(url, timeout=20):
@@ -1298,21 +1320,41 @@ class OnlineUpdate:
         req = urllib.request.Request(url, headers={"User-Agent": f"{APP}/{VERSION}", "Cache-Control": "no-cache"})
         return urllib.request.urlopen(req, timeout=timeout)
 
-    def check(self, force=False):
+    def _beta_feed(self):
+        """The beta channel: the newest release of any kind (beta or official) that has a latest.json."""
+        with self._get(RELEASES_API + "?per_page=30") as r:
+            releases = json.loads(r.read(2_000_000).decode("utf-8"))
+        best = None
+        for rel in releases:
+            tag = str(rel.get("tag_name") or "").lstrip("v")
+            if rel.get("draft") or not re.fullmatch(VERSION_RE, tag):
+                continue
+            feed = next((a.get("browser_download_url") for a in rel.get("assets") or []
+                         if a.get("name") == "latest.json"), None)
+            if feed and str(feed).startswith(DOWNLOAD_PREFIX) and (best is None or _ver_key(tag) > _ver_key(best[0])):
+                best = (tag, feed)
+        if not best:
+            raise ValueError("no release has been published yet")
+        return best[1]
+
+    def check(self, force=False, channel="stable"):
         with self.lock:
+            if channel != self.channel:
+                self.channel, force = channel, True   # just joined or left the beta: look again now
+                self.info = self.latest = None
             if not force and time.time() - self.checked < self.EVERY:
                 return
             self.checked = time.time()
         try:
-            with self._get(UPDATE_FEED) as r:
+            with self._get(self._beta_feed() if channel == "beta" else UPDATE_FEED) as r:
                 feed = json.loads(r.read(200_000).decode("utf-8"))
             ver = str(feed.get("version") or "")
-            if not re.fullmatch(r"\d+(\.\d+){1,3}", ver):
+            if not re.fullmatch(VERSION_RE, ver):
                 raise ValueError("the update feed has no version")
             asset = (feed.get("assets") or {}).get("windows" if IS_WIN else "linux") or {}
             ok = (str(asset.get("url", "")).startswith(DOWNLOAD_PREFIX)
                   and re.fullmatch(r"[0-9a-f]{64}", str(asset.get("sha256", ""))))
-            latest = {"version": ver, "date": feed.get("date"), "notes": [str(n) for n in (feed.get("notes") or [])][:40],
+            latest = {"version": ver, "beta": is_beta(ver), "date": feed.get("date"), "notes": [str(n) for n in (feed.get("notes") or [])][:40],
                       "url": asset.get("url") if ok else None, "sha256": asset.get("sha256") if ok else None,
                       "size": int(asset.get("size") or 0), "name": os.path.basename(str(asset.get("url", ""))),
                       "page": f"{RELEASES_URL}/tag/v{ver}"}
@@ -1326,7 +1368,8 @@ class OnlineUpdate:
             self.error = msg[:200]
 
     def view(self):
-        return {"enabled": True, "checked": self.checked or None, "error": self.error,
+        return {"enabled": True, "channel": self.channel, "checked": self.checked or None, "error": self.error,
+                "beta": bool((self.info or {}).get("beta")),
                 "latest": (self.latest or {}).get("version"), "newer": bool(self.info),
                 "version": (self.info or {}).get("version"), "notes": (self.info or {}).get("notes") or [],
                 "size": (self.info or {}).get("size"), "page": (self.info or {}).get("page"),
@@ -5453,8 +5496,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, e.spellbook.view())
             if p == "/api/update-check":
                 info = update_check()
-                if q.get("online") == "1" and e.cfg.get("update_online", True):
-                    ONLINE.check(force=True)
+                if e.cfg.get("update_online", True):
+                    ch = "beta" if e.cfg.get("update_channel") == "beta" else "stable"
+                    if q.get("online") == "1" or ch != ONLINE.channel:
+                        ONLINE.check(force=True, channel=ch)
                 info["online"] = ONLINE.view() if e.cfg.get("update_online", True) else {"enabled": False}
                 info["project"], info["support"] = PROJECT_URL, SUPPORT_URL
                 return self._send(200, info)
@@ -6309,7 +6354,7 @@ def main():
         while True:
             try:
                 if engine.cfg.get("update_online", True):
-                    ONLINE.check()
+                    ONLINE.check(channel="beta" if engine.cfg.get("update_channel") == "beta" else "stable")
             except Exception as exc:
                 print(f"[update] {exc}", file=sys.stderr)
             time.sleep(600)

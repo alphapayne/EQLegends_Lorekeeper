@@ -18,7 +18,7 @@ bash ~/Downloads/Lorekeeper-Linux/Lorekeeper-Install.sh
 
 It stops Lorekeeper if it's running, installs it for your user (no root needed), and starts it. Your settings, history and voices are kept. Add `--no-start` to install without starting it.
 
-**Updates:** Lorekeeper checks GitHub for a new release a minute after it starts and every 6 hours. When one is out, an **Update 1.x → 1.y** button appears at the top: click it and Lorekeeper downloads the new version, checks it against the SHA-256 checksum published with the release (a damaged or altered download is never installed), installs it and restarts. **Check now** and a switch to turn checking off are in Settings → About.
+**Updates:** Lorekeeper checks GitHub for a new release a minute after it starts and every 6 hours. When one is out, an **Update 1.x → 1.y** button appears at the top: click it and Lorekeeper downloads the new version, checks it against the SHA-256 checksum published with the release (a damaged or altered download is never installed), installs it and restarts. **Check now** and a switch to turn checking off are in Settings → About. To try new features early, tick **Join the beta** there: Lorekeeper then also offers beta (test) versions, published on GitHub as pre-releases, and shows a **BETA** badge next to the version while you're on one. Untick it any time; you keep the version you have and move on with the next official release.
 
 To update by hand instead, without a terminal or extracting: download the new `Lorekeeper-Linux-<version>.zip` to Downloads and leave it zipped, then click the **Update 1.x → 1.y** button that appears at the top within a few seconds and confirm (Lorekeeper updates, restarts and the page reloads), or open **Update Lorekeeper** from the app menu. A loose `Lorekeeper-Install.sh` in Downloads works too.
 
@@ -90,7 +90,7 @@ The dashboard opens as its own window when it can (see above); `--tab` opens it 
 
 ## Building
 
-`bash build/make_release.sh` builds `dist/Lorekeeper-Linux-<version>.zip`, `dist/Lorekeeper-Windows-<version>.zip` (it downloads the bundled Python for Windows once and checks its checksum), and the update feed `dist/latest.json`. `bash build/make_release.sh --publish` also tags the version and creates the GitHub release (needs the GitHub CLI, `gh`). The version and patch notes come from `VERSION` and `CHANGELOG` in `lorekeeper.py`.
+`bash build/make_release.sh` builds `dist/Lorekeeper-Linux-<version>.zip`, `dist/Lorekeeper-Windows-<version>.zip` (it downloads the bundled Python for Windows once and checks its checksum), and the update feed `dist/latest.json`. `bash build/make_release.sh --publish` also tags the version and creates the GitHub release (needs the GitHub CLI, `gh`). For a beta, set `VERSION` to something like `1.30.0-beta.1` and run `bash build/make_release.sh --publish --beta`; it's published as a pre-release, which only copies that joined the beta are offered. The version and patch notes come from `VERSION` and `CHANGELOG` in `lorekeeper.py`.
 
 ## License
 

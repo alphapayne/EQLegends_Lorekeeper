@@ -4,9 +4,26 @@
 # With --publish it also tags v<version>, pushes, and creates the GitHub release with those files attached
 # (needs the GitHub CLI, gh, signed in to an account that can write to the repo). Every copy of Lorekeeper
 # that checks for updates reads latest.json from the newest release.
+#
+# Betas: give lorekeeper.py a version like 1.29.0-beta.1 and add --beta. It's published as a GitHub
+# pre-release, which only copies that joined the beta (Settings > About) see; everyone else keeps getting
+# the newest official release.
+#   bash build/make_release.sh --publish          official release
+#   bash build/make_release.sh --publish --beta   beta (pre-release)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+PUBLISH=0; BETA=0
+for a in "$@"; do
+  case "$a" in --publish) PUBLISH=1 ;; --beta) BETA=1 ;; *) echo "Unknown option: $a"; exit 1 ;; esac
+done
+VER=$(grep -m1 -o 'VERSION = "[^"]*"' lorekeeper.py | cut -d'"' -f2)
+if [[ $BETA == 1 && "$VER" != *-beta.* ]]; then
+  echo "This is a beta release, but lorekeeper.py says VERSION = \"$VER\" (expected something like 1.29.0-beta.1)."; exit 1
+fi
+if [[ $BETA == 0 && "$VER" == *-beta.* ]]; then
+  echo "VERSION is $VER, a beta. Add --beta to publish it as a beta, or change VERSION for an official release."; exit 1
+fi
 bash build/make_linux.sh
 bash build/make_windows.sh
 python3 - <<'PY'
@@ -36,17 +53,20 @@ for n in notes:
 lines += ["", "### Download", "",
           f"- **Windows:** `Lorekeeper-Windows-{ver}.zip`. Extract it and run *Install or Update Lorekeeper.bat*.",
           f"- **Linux:** `Lorekeeper-Linux-{ver}.zip`. Extract it and run `bash Lorekeeper-Install.sh`.",
-          "", "Already have Lorekeeper 1.28.0 or newer? It finds this update by itself: click the Update button at the top.",
+          "", ("**This is a beta (test) version.** Only copies that joined the beta (Settings > About > Join the beta) are "
+               "offered it automatically. It may have bugs; please report anything odd." if "-beta" in ver else
+               "Already have Lorekeeper 1.28.0 or newer? It finds this update by itself: click the Update button at the top."),
           "", "SHA-256:", ""] + [f"- `{a['name']}`: `{a['sha256']}`" for a in assets.values()]
 open("dist/release-notes.md", "w").write("\n".join(lines) + "\n")
 print(f"wrote dist/latest.json and dist/release-notes.md for {ver}")
 PY
-if [[ "${1:-}" == "--publish" ]]; then
-  VER=$(grep -m1 -o 'VERSION = "[^"]*"' lorekeeper.py | cut -d'"' -f2)
+if [[ $PUBLISH == 1 ]]; then
   git diff --quiet && git diff --cached --quiet || { echo "Commit your changes before publishing."; exit 1; }
   git tag -a "v$VER" -m "Lorekeeper $VER" 2>/dev/null || echo "(tag v$VER already exists)"
-  git push origin HEAD "v$VER"
+  git push origin "v$VER"
+  if [[ $BETA == 1 ]]; then KIND=(--prerelease --latest=false); TITLE="Lorekeeper $VER (beta)"
+  else KIND=(--latest); TITLE="Lorekeeper $VER"; fi
   gh release create "v$VER" dist/Lorekeeper-Linux-"$VER".zip dist/Lorekeeper-Windows-"$VER".zip dist/latest.json \
-    --title "Lorekeeper $VER" --notes-file dist/release-notes.md --latest
-  echo "Published v$VER"
+    --title "$TITLE" --notes-file dist/release-notes.md "${KIND[@]}"
+  echo "Published $TITLE: https://github.com/alphapayne/EQLegends_Lorekeeper/releases/tag/v$VER"
 fi

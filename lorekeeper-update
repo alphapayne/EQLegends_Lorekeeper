@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Installs the newest Lorekeeper download from your Downloads folder: Lorekeeper-Linux*.zip (the installer
+# is taken straight out of the zip, no extracting needed) or Lorekeeper-Install*.sh.
+# Used by the "Update Lorekeeper" app-menu entry and the dashboard's "Install update" button; runs the
+# installer with bash, so nothing needs to be marked executable.
+#   lorekeeper-update            find it, install it, wait for Enter (for the app-menu terminal window)
+#   lorekeeper-update --check    just print "<version>\t<file>" of what would be installed
+#   lorekeeper-update --quiet    install without waiting (used by the dashboard)
+set -uo pipefail
+MODE="${1:-}"
+DL="$(xdg-user-dir DOWNLOAD 2>/dev/null || true)"
+[[ -n "$DL" && -d "$DL" ]] || DL="$HOME/Downloads"
+
+# newest first; a zip still downloading (or not ours) is skipped below
+mapfile -t FILES < <(ls -t "$DL"/Lorekeeper-Linux*.zip "$DL"/Lorekeeper-Install*.sh 2>/dev/null)
+
+# Print the installer's version (line 2: "# Lorekeeper X installer ...") for a .sh or a zip holding one.
+version_of() {
+  python3 - "$1" <<'PY' 2>/dev/null
+import re, sys, zipfile
+path = sys.argv[1]
+try:
+    if path.lower().endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            name = next(n for n in z.namelist() if n.endswith("Lorekeeper-Install.sh"))
+            head = z.read(name)[:400].decode("utf-8", "replace")
+    else:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(400)
+    m = re.search(r"^# Lorekeeper (\S+) installer", head, re.M)
+    if m:
+        print(m.group(1))
+except Exception:
+    pass
+PY
+}
+
+FILE=""; VER=""
+for f in "${FILES[@]}"; do
+  v="$(version_of "$f")"
+  if [[ -n "$v" ]]; then FILE="$f"; VER="$v"; break; fi
+done
+CUR="$(grep -m1 -o 'VERSION = "[^"]*"' "$HOME/.local/share/lorekeeper-app/lorekeeper.py" 2>/dev/null | cut -d'"' -f2)"
+
+if [[ "$MODE" == "--check" ]]; then
+  [[ -n "$FILE" ]] && printf '%s\t%s\n' "$VER" "$FILE"
+  exit 0
+fi
+
+finish() { if [[ "$MODE" != "--quiet" ]]; then echo; read -r -p "Press Enter to close this window." _ || true; fi; exit "$1"; }
+
+if [[ -z "$FILE" ]]; then
+  echo "No Lorekeeper download found in $DL."
+  echo "Download Lorekeeper-Linux-<version>.zip (or Lorekeeper-Install.sh) first, then run Update Lorekeeper again."
+  finish 1
+fi
+
+INSTALLER="$FILE"
+if [[ "$FILE" == *.zip ]]; then
+  TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+  python3 - "$FILE" "$TMP/Lorekeeper-Install.sh" <<'PY' || { echo "Couldn't read $FILE"; finish 1; }
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    name = next(n for n in z.namelist() if n.endswith("Lorekeeper-Install.sh"))
+    open(sys.argv[2], "wb").write(z.read(name))
+PY
+  INSTALLER="$TMP/Lorekeeper-Install.sh"
+fi
+
+echo "Installing Lorekeeper $VER from $FILE"
+[[ -n "$CUR" ]] && echo "(installed now: $CUR)"
+echo
+if [[ "$MODE" == "--quiet" ]]; then
+  LOREKEEPER_NO_BROWSER=1 bash "$INSTALLER"
+else
+  bash "$INSTALLER"
+fi
+finish $?

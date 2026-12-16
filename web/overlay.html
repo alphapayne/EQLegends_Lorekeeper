@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lorekeeper Overlay</title>
+<style>
+html,body{margin:0;background:#0d0f13;color:#e6e8ee;font:13px/1.35 system-ui,"Noto Sans",sans-serif;overflow:hidden}
+.wrap{padding:8px 10px}
+.hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.mob{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dps{font-size:24px;font-weight:700;color:#e0a84b;font-variant-numeric:tabular-nums}
+.meta{color:#8b93a7;font-size:11px;margin-bottom:6px}
+.r{position:relative;height:18px;margin:2px 0;font-variant-numeric:tabular-nums}
+.r i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;opacity:.35}
+.r span{position:relative;padding:0 5px;display:flex;justify-content:space-between}
+.t{margin-top:6px}.t .l{display:flex;justify-content:space-between;font-size:12px}
+.t .p{height:4px;background:#1d212a;border-radius:2px;overflow:hidden}.t .p i{display:block;height:100%;background:#e0a84b}
+.idle{color:#8b93a7;text-align:center;padding:20px 0}
+</style>
+</head>
+<body>
+<div class="wrap" id="o"><div class="idle">Waiting for combat…</div></div>
+<script>
+const C = ["#e0a84b","#5aa2e6","#5fbf7f","#c27be0","#e07a5a","#4fc4c4"];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = n => n >= 1e4 ? (n/1e3).toFixed(1)+"k" : (Math.round(n*10)/10).toLocaleString();
+const dur = s => `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
+async function tick() {
+  try {
+    const d = await (await fetch("/api/live?since=999999999")).json();
+    const f = d.fight; let h = "";
+    if (f) {
+      const you = f.combatants.find(c => c.name === "You");
+      const max = Math.max(1, ...f.combatants.map(c => c.total));
+      h += `<div class="hd"><div class="mob">${esc(f.title)}${f.active ? "" : " <span style='color:#8b93a7'>(ended)</span>"}</div><div class="dps">${num(you ? you.dps : 0)}</div></div>
+        <div class="meta">${dur(f.duration)} · group ${num(f.dps)} dps · you ${you ? you.pct : 0}%</div>` +
+        f.combatants.slice(0, 6).map((c, i) => `<div class="r"><i style="width:${100*c.total/max}%;background:${C[i%6]}"></i><span><b>${esc(c.name)}</b><span>${num(c.dps)} · ${c.pct}%</span></span></div>`).join("");
+    } else h += `<div class="idle">Waiting for combat…</div>`;
+    h += d.timers.map(t => `<div class="t"><div class="l"><span>${esc(t.label)}</span><b>${Math.max(0, t.remaining).toFixed(0)}s</b></div><div class="p"><i style="width:${Math.max(0,100*t.remaining/t.total)}%"></i></div></div>`).join("");
+    document.getElementById("o").innerHTML = h;
+  } catch (e) { document.getElementById("o").innerHTML = `<div class="idle">Lorekeeper not running</div>`; }
+}
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>

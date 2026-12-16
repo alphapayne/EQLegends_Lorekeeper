@@ -1,0 +1,14 @@
+# build output and caches
+dist/
+build/.cache/
+__pycache__/
+*.pyc
+# never commit EverQuest logs, exports or local data
+eqlog_*.txt
+*-Inventory.txt
+*-Achievements.txt
+*-Factions.txt
+*-Spellbook.txt
+*.sqlite
+*.gz
+.DS_Store

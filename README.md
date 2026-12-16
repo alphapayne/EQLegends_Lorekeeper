@@ -1,0 +1,105 @@
+# Lorekeeper
+
+A fast EverQuest Legends log parser for Linux and Windows. It reads your `eqlog_<Character>_<server>.txt` as the game writes it, and shows a local dashboard in your browser. Everything stays on your PC.
+
+**Download:** the newest `Lorekeeper-Windows-<version>.zip` or `Lorekeeper-Linux-<version>.zip` from [Releases](https://github.com/alphapayne/EQLegends_Lorekeeper/releases/latest). Once installed, Lorekeeper updates itself.
+
+Plain Python 3, nothing extra to install. On Windows, the zip includes Python; see `README-Windows.txt` inside.
+
+Lorekeeper is free and open source. If it helps you, you can [☕ support it on Ko-fi](https://ko-fi.com/cazimira); every feature stays free either way.
+
+## Install (Nobara / Fedora)
+
+Download `Lorekeeper-Linux-<version>.zip` (for example `Lorekeeper-Linux-1.19.0.zip`), extract it (Dolphin: right-click → Extract → Extract archive here), and run the installer:
+
+```bash
+bash ~/Downloads/Lorekeeper-Linux/Lorekeeper-Install.sh
+```
+
+It stops Lorekeeper if it's running, installs it for your user (no root needed), and starts it. Your settings, history and voices are kept. Add `--no-start` to install without starting it.
+
+**Updates:** Lorekeeper checks GitHub for a new release a minute after it starts and every 6 hours. When one is out, an **Update 1.x → 1.y** button appears at the top: click it and Lorekeeper downloads the new version, checks it against the SHA-256 checksum published with the release (a damaged or altered download is never installed), installs it and restarts. **Check now** and a switch to turn checking off are in Settings → About.
+
+To update by hand instead, without a terminal or extracting: download the new `Lorekeeper-Linux-<version>.zip` to Downloads and leave it zipped, then click the **Update 1.x → 1.y** button that appears at the top within a few seconds and confirm (Lorekeeper updates, restarts and the page reloads), or open **Update Lorekeeper** from the app menu. A loose `Lorekeeper-Install.sh` in Downloads works too.
+
+From the tarball instead: `tar xzf lorekeeper.tar.gz && cd lorekeeper && ./install.sh` (this also stops a running copy, and restarts it if it was running).
+
+Then launch **Lorekeeper** from the app menu, or run `lorekeeper` in a terminal. The dashboard opens at <http://127.0.0.1:8765>.
+
+1. Type `/log on` in game.
+2. Lorekeeper looks for the newest `eqlog_*.txt` under `~/Games`, Wine, Lutris, Steam/Proton, Bottles and Heroic. If it picks the wrong one, choose another in **Settings → Scan for logs**.
+3. Want stats for time you already played? Choose **+ today** or **+ entire file** before pressing **Open**.
+
+No install step is needed if you'd rather run it straight from the folder: `python3 lorekeeper.py`.
+
+## What you get
+
+- **Live**: the current fight (adds are merged). Shows DPS, SDPS, accuracy, crit rate and damage taken. Click a combatant to see each ability's damage, share, DPS, hits, misses, accuracy, average/min/max, crit %, average normal vs. crit hit, and dodges/parries/ripostes. **Copy damage report** / **Copy healing report** (just above Damage done) put a one-line report on the clipboard to paste in chat: each person's damage, DPS, SDPS and share (or healing, HPS and share), kept under EverQuest's 255-character chat limit. A pet's damage counts toward its owner (**Pet DPS** shows its part) and has its own collapsible section, under the pet's name, at the bottom of the owner's breakdown. Below Damage done comes **Healing done** (a table like Damage done: healed, %, HPS, overheal, casts, crit and max; click a healer for their spells and who they healed), then **Damage taken** by source beside the **loot** that came off the corpses (yours and your group's, with the corpse coin you got), then the per-second damage graph, and the enemies in the encounter last. Crit rates leave out damage shield hits, which can't crit.
+- **Fights**: every fight. Select any group (shift-click selects a range) to see one combined breakdown, including what was looted from them. You can export it to CSV. **Not my fight** (on Live, or **Not my fights** for the selected rows) hides a fight that was someone else's; Lorekeeper remembers it. Fights nearby that you, your pet and your group had no part in (no damage dealt, taken or healed, no XP or loot) are hidden on their own (Settings > Options turns that off). **Hidden fights** lists them, with **Restore**.
+- **Session**: a session starts when you log in. Lorekeeper reads your log back to your last login when it starts (so an update or restart keeps the session), and logging in again while it runs starts a new one. Pick **Previous sessions** at the top to look back at any earlier login, with the same stats plus the zones you visited. Shows casts, interrupts and resist rates per spell; faction changes; coin by source (corpses, quest rewards, opened items, sales) minus purchases; Dungeon Crawls, ability points and skill-ups; kills per hour, XP % per hour, time to next level, DPS over combat time vs. the whole session, uptime, coin per hour, deaths and records. Also each ability over the whole session, kills by mob with time to kill and XP per kill, a **loot** breakdown (each item, how many, per hour, sold for, from which mobs), and **tracked items**.
+- **Runs**: each stay in a zone is a run (a Dungeon Crawl in Plane of Hate, a camp, a trip), newest first. **Hide runs with no kills** (on by default) hides zones you only passed through, and **Hide runs with no loot** hides runs where nothing dropped; tick either, both or neither. The run you're on always shows. Pick one, or Ctrl/Shift-click several (a death and a run back count as one trip), to see your time there: kills per hour, XP gained, levels and ability points gained, coin earned by source, loot, tracked items, deaths, Dungeon Crawls completed, kills by mob, and the full damage breakdown. **Copy damage report** and **Copy healing report** under the run's title copy one line for chat, starting with the zone, your time there and the kills. If Lorekeeper started (or updated) after you entered the zone, **Load the whole run from the log** reads it back in from when you zoned in.
+- **Tracked items** (Session and Runs): loot whose name contains words you choose, **Potential** by default (Mote of Major Potential, Fragment of Major Potential…), with the count, per hour and where it dropped.
+- **Trim log file** (Settings): your log keeps growing. With EverQuest closed, this removes channel chat, other people's and mobs' casting lines, and spell/song/item emotes Lorekeeper doesn't use (guild chat optional). It keeps every line your fights, healing, loot, XP, quests and history need: it reads the trimmed copy and only replaces your log if it reads exactly like the original. The original is kept as a compressed backup (`eqlog_….txt.before-trim-<date>.gz`) next to it, and your saved loot and quest history is updated to match. **Preview** shows what would go first. From a terminal, with Lorekeeper closed: `lorekeeper.py --trim-log [--dry-run] [--drop chat,casts,emotes,guild] /path/to/eqlog_Name_server.txt`.
+- **Patch notes**: Settings > Patch notes lists what changed in each version. After an update, a "What's new" window shows the changes since the version you had before (once).
+- **Your zone is remembered**: on start Lorekeeper reads the last "You have entered" line from your log, so an update or restart doesn't forget where you are.
+- Logins are found from the "Welcome to EverQuest!" line. A log that never has it uses a 15-minute silence followed by entering a zone instead. Settings → Open log has the same choice: **From your last login** (default), live only, the last hour/4 hours/today/24h, or the entire file.
+- **Loot**: everything looted this session or ever (kept in a database), with sale values. Pick a mob to see its **drop rates** (drops ÷ kills). The loot watch list alerts you when a chosen item drops.
+- **Quests**:
+  - *Plane of Sky*: all 95 class quests (pick your classes), with each item and Wind Rune you hold vs. need, which island and mob drops it, and what each quest rewards. Turn-ins are recorded automatically from your trades. Quests you finished before Lorekeeper was running are marked done from your inventory and achievements files (see **Character**), and item counts start from your latest `/outputfile inventory`. Click any item to correct its count.
+  - *Quest log*: paste an eqlwiki.com quest page and press **Read quest**. Lorekeeper turns the page's checklist into steps that tick themselves off from your log (loot, kills, trades, things you say), lets you adjust them, and fills in steps you've already done (also from items in your inventory file, and the whole quest when your achievements file shows it complete). Only the quests you track are stored; **Stop tracking** removes one. Faction steps show the faction changes recorded in your log.
+- **Spells**: every spell on eqlwiki.com, downloaded when you press **Update from wiki** (about 2,000 spells, a minute or two). Search, pick up to three classes (your trio), filter by effect, sort by name, lowest level, mana and more, and click a spell for its details, its wiki page, to add it to a spell list, or to time it.
+- **Character**: reads the files `/outputfile inventory`, `achievements`, `faction` and `spellbook` write (found next to your Logs folder, re-read when they change). Settings → EverQuest files has a **Copy** button for each command (and **Copy all commands**) to paste in game. Browse inventory and key ring, achievements with progress, factions and spellbook; finished Plane of Sky quests and quest-log steps are marked from them.
+- **Currencies** (Character tab): motes and fragments of potential (by tier) and Wind Runes. `/outputfile inventory` leaves out the currency tab, so type what it shows into **Have now** once and press **Save counts**. From then on Lorekeeper adds what you loot and takes away what you hand in, including Constructed Potential's 2-for-1 condensing (two of a tier become one of the next, up to Grand → Ascendant; the game doesn't log the result, so Lorekeeper works it out). Until you set a count, a currency shows only what your log accounts for, marked "log only". Quest steps that need a currency count it as yours while your balance is above zero.
+- **Spawn watch** (Live tab): press 🔔 next to an enemy's name (the fight title, the Enemies card, the Fights list, Kills by mob) or type a name into the **Spawn watch** card, and Lorekeeper alerts you (alarm sound, notification, and the voice saying "<name> is up") when it shows up near you. EverQuest doesn't log spawns, so any line naming it counts: its buffs or spells landing, it casting, emoting, talking or shouting, fighting anyone, or a /con. Chat never counts (tells, guild, group, channels, auctions, /say and /shout, yours or anyone's); only the enemy itself saying or shouting something does. While it stays around and you aren't fighting it, it reminds you every 30 seconds (change it in the card). Once you, your pet or your group start fighting it, it goes quiet, and it stays quiet for 15 seconds after it dies (lines about its corpse never count), so the next alert means another one has shown up. The card shows each watched enemy as up, fighting, seen N min ago, died, or not seen; ✕ stops watching.
+- **Custom Alerts** (Alerts tab): text or regex triggers that send a desktop notification, play a sound, and/or speak. Regex groups can go into the message (`{who}`, `{target}`). Set a **delay** to get a countdown timer. Defaults cover tells, death, charm break, mez/root break, invis fading and level up, plus optional **Groupmate dinged** (for "ding" in group or guild chat; the game doesn't log other players' level-ups) and **New Ability Point Received!** alerts. For a word that follows a number, write `{gained:Point|Points}`: the first word when the value is 1 (or "an"), otherwise the second.
+  - *Spells option* (on every alert): fire for any spell, **only spells I cast** (cast or sung in the last 10 minutes), **only spells allies cast** (groupmates and other players on your side, from their "begins casting/singing" lines), **spells I or allies cast**, **not mine** (procs, items and others), or **not mine or allies'**. Useful for **Spell resisted** without weapon procs. Patterns with a `(?P<spell>…)` group use that spell; others work it out from the line: a line naming a spell, or a spell's landing message ("a gnoll pup's head nods."), from a cast in the last 12 seconds.
+  - *Spell lists*: name a group of spells once and use it in any pattern as `{@name}`; it matches every spell in the list at any rank. The built-in charm and mez/root alerts use `{@charm}`, `{@mez}` and `{@root}`.
+  - *Saving*: each alert has its own **Save** (just that alert; cards with unsaved changes are marked), and **Save Custom Alerts** at the top and bottom saves them all, including deletions.
+  - *Deleted alerts*: anything you delete (or a reset replaces) is kept so you can restore it. Built-in alerts can always be restored.
+  - *Reset to defaults*: each card has its own reset, edited built-in alerts have a **Reset** button, and Settings has **Reset all settings** (it keeps your log file, learned durations, quests, pet links and deleted alerts).
+- **What's this item for?** Click any looted item name (Live, Fights, Runs, Session, the Loot tab) to see it on the [EverQuest Legends Wiki](https://eqlwiki.com): the quests that use it, the tradeskill recipes it goes into, how it's made, its stats and merchant value, who sells it and what drops it (your current zone first). Lookups are saved for a week, so they open instantly and still work when the wiki can't be reached. In quest steps, the people, places and items are clickable too: NPCs show their zone, location, level and the wiki's tips; zones and other pages a short summary. Without clicking, a gold **Quest** tag marks quest items and a **TS** tag marks tradeskill ingredients (from the wiki's item lists, refreshed weekly).
+- **Quest items you no longer have:** a "loot this" quest step counts only while you still have the item. Destroying it or trading it to an NPC (selling included) unticks the step, and so does an `/outputfile inventory` export written after the loot that doesn't list it. Type `/outputfile inventory` in game now and then to keep this accurate.
+- **Volume** (Alerts > Delivery): separate **Sound volume** and **Voice volume** sliders for alert sounds and spoken alerts (Piper, system voices and the browser-tab beep/voice; a custom speech command sets its own volume).
+- **Voice** (in the Alerts tab): choose the system voice (type and speed), Piper for a natural-sounding offline voice, or your own command. Use **Test voice** to hear it. To set up Piper, choose it as the engine and press **Download voice**. Lorekeeper installs the current Piper in its own private Python environment (`~/.local/share/lorekeeper/piper-venv`), downloads the voice (about 60 MB), and doesn't touch your system Python. If that can't be installed, it falls back to Piper's older standalone build.
+- **Pet & spell fade warnings** (Alerts tab): a warning when your pet hasn't swung for 10 seconds of a fight you're in (repeating while it stays idle), and a warning 10 seconds before your spells wear off (both adjustable). Spells that fade together are announced once, and a spell you're re-casting is held back. Each mob gets its own timer from the moment your spell lands on it, using the spell's own landing message from the wiki (so bard songs like Kelin's Lucid Lullaby, "…'s head nods.", work too); enemy pets count, several mobs with the same name are counted separately, a re-mez restarts that mob's timer, and a mob that dies is dropped. Choose spells one by one, or **Warn for every spell with** an effect (Mez, Charm, Root, Snare, Slow, Stun, Fear, Blind, Silence, Lull; Mez, Charm and Root by default) using the spell list's effect data; **Add** puts any spell from the spell list in the table. Durations are learned from your log (time from casting to "has worn off", leaving out mez breaks) as you play, or all at once with **Learn** (last day, 3/7/14/30 days, whole log or a custom number of days); otherwise the wiki's duration is used, or type your own. What the voice says is editable (`{spell}`, `{target}`, `{count}`, `{seconds}`, `{spells}`), and spell ranks (IX, V…) are left out when speaking. An optional check also warns when your pet isn't attacking the mob you're attacking.
+- **Pets**: pet damage counts under its owner. Lorekeeper learns owners from pet names ("Thorvin`s warder"), from your own pet answering you ("Following you, Master." — charmed mobs count until the charm breaks), and from **/pet leader** (target any pet and type it). You can also press **pet?** on a damage-table row and pick the owner from the list (you, your group, players in that fight, owners you've used before), or choose **Other…** and type a name. If a mob shows up on your side in Damage done, press **enemy?** next to it: Lorekeeper always counts that name as an enemy and reads the session again. **ally?** does the opposite for someone on your side, and hides the pet?/enemy?/ally? buttons for them (Settings > Options lists both, with ✕ to undo); Settings lists and removes assignments. A groupmate's charm is picked up automatically: "<mob> has been charmed." right after they begin casting a charm makes the mob their pet until it turns on your group, dies or is charmed again. Because pet names get reused, a link is dropped when that pet dies, when its owner dies (yours too), and a groupmate's pets are dropped when they leave the group (or you do).
+- **Overlay**: open `http://127.0.0.1:8765/overlay` in a small window for a compact DPS meter plus timers. To keep it on top in KDE: right-click its title bar → More Actions → Configure Special Window Settings → *Keep above other windows*.
+- **Log**: recent lines, with an option to show only the ones the parser didn't recognise.
+- **Settings**: log file, options, **Accessibility** (zoom, dark/light and high-contrast themes, colorblind-friendly colors, reduce motion), EverQuest files, updates and **Reset all settings**. When a new release is out on GitHub (or a newer `Lorekeeper-Linux-<version>.zip` or `Lorekeeper-Windows-<version>.zip` is in Downloads), an **Update 1.x → 1.y** button appears at the top; click it to update in place. **About** has **☕ Support Lorekeeper** (Ko-fi) and the link to the project on GitHub. **Quit** (top bar or Settings) stops Lorekeeper and closes its window.
+- **Its own window**: Lorekeeper opens as a window without tabs or an address bar when a Chromium-based browser is installed (Chromium, Chrome, Brave, Edge or Vivaldi, including Flatpak). Firefox can't do this; install Chromium (`flatpak install flathub org.chromium.Chromium`) to get it. In a normal tab, **Own window** at the top opens it; untick it in Settings → Options to use tabs.
+
+## Options
+
+```
+lorekeeper [LOGFILE] [--replay none|1h|4h|today|24h|all] [--port 8765] [--no-browser] [--app | --tab] [--list-logs]
+```
+
+The dashboard opens as its own window when it can (see above); `--tab` opens it in a normal browser tab instead, and `--app` forces the window even if the setting is off.
+
+## Files
+
+- Settings and alerts: `~/.config/lorekeeper/config.json`
+- Loot and kill history: `~/.local/share/lorekeeper/<logname>.sqlite`
+- Downloaded spell list, Piper voices, uploaded EverQuest files: `~/.local/share/lorekeeper/`
+
+## Notes
+
+- A fight ends when the mob dies, when you zone, or after 30 seconds with no activity.
+- Pets and warders count toward their owner, as `Pet: …` abilities. You can turn this off in Settings.
+- Two mobs with the same name fighting you at the same moment count as one fight, because the log doesn't tell them apart.
+
+## Building
+
+`bash build/make_release.sh` builds `dist/Lorekeeper-Linux-<version>.zip`, `dist/Lorekeeper-Windows-<version>.zip` (it downloads the bundled Python for Windows once and checks its checksum), and the update feed `dist/latest.json`. `bash build/make_release.sh --publish` also tags the version and creates the GitHub release (needs the GitHub CLI, `gh`). The version and patch notes come from `VERSION` and `CHANGELOG` in `lorekeeper.py`.
+
+## License
+
+Lorekeeper is free software under the GNU General Public License v3.0 (see `LICENSE`). Third-party software and data it includes or downloads are listed in `THIRD_PARTY_LICENSES.md`.
+
+By contributing (a pull request or a patch), you agree that your contribution is licensed under the GPL v3 and that the project owner may also license it under other terms.
+
+EverQuest is a registered trademark of Daybreak Game Company LLC. Lorekeeper is a fan-made tool, not affiliated with or endorsed by Daybreak or the EverQuest Legends team.
+
+## Credits
+
+Plane of Sky quest data comes from the eqdps project (MIT license) and the EQL wiki; see `data/CREDITS.md`. Spell data is downloaded from eqlwiki.com when you press **Update from wiki**.

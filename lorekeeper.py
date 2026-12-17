@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.31.0-beta.1"
+VERSION = "1.31.0-beta.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -903,6 +903,11 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.31.0-beta.2", "2026-12-17", [
+        "[improved] Spawn watch's reminder time is set in minutes and seconds (up to 59 seconds, 60 minutes at "
+        "most), which makes long gaps between reminders easier to enter. 0 minutes 0 seconds still means only "
+        "the first time.",
+    ]),
     ("1.31.0-beta.1", "2026-12-17", [
         "[new] Spawn watch settings on the Alerts tab: turn it on or off (your list is kept), add and remove "
         "watched enemies, how often it reminds you (or only the first time), whether it stays quiet while you're "

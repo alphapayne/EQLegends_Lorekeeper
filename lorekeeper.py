@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.30.0"
+VERSION = "1.31.0-beta.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -762,8 +762,13 @@ DEFAULT_CONFIG = {
     "update_every_hours": 6,         # how often: 1, 3, 6, 12 or 24 hours (and a minute after starting)
     "update_channel": "stable",      # "stable": official releases only; "beta": test versions too
     "spawn_watch": {},               # {lower name: {"name": shown name}}: alert when this enemy shows up in your log
-    "spawn_watch_repeat": 30,        # seconds between reminders while it's up and you aren't fighting it
+    "spawn_watch_on": True,          # alert at all (off: the watch list is kept, nothing fires)
+    "spawn_watch_repeat": 30,        # seconds between reminders while it's up and you aren't fighting it (0: no reminders)
     "spawn_watch_after_death": 15,   # seconds of quiet after it dies (the end of the kill isn't a new spawn)
+    "spawn_watch_fighting_quiet": True,   # no alerts while you, your pet or your group are fighting it
+    "spawn_watch_sound": "alarm",
+    "spawn_watch_title": "{name} is up",  # the popup; {name} is the enemy
+    "spawn_watch_speak": "{name} is up",  # spoken; empty for no speech
     "app_window": True,
     "a11y": {"zoom": 100, "theme": "dark", "cvd": False, "calm": False},   # Settings > Accessibility              # open the dashboard as its own window when a Chromium-type browser exists
     "spell_lists": DEFAULT_SPELL_LISTS,
@@ -785,7 +790,8 @@ RESET_GROUPS = {
     "options": ["merge_pets", "encounter_gap", "app_window", "hide_bystander_fights", "update_online", "update_channel", "update_every_hours"],
     "a11y": ["a11y"],
     "loot": ["loot_watch", "track_items"],
-    "spawn": ["spawn_watch", "spawn_watch_repeat", "spawn_watch_after_death"],
+    "spawn": ["spawn_watch_on", "spawn_watch_repeat", "spawn_watch_after_death", "spawn_watch_fighting_quiet",
+              "spawn_watch_sound", "spawn_watch_title", "spawn_watch_speak"],   # the watch list itself is kept
 }
 KEEP_ON_RESET_ALL = {"port", "log_path", "defaults_version", "spell_learned", "custom_quests", "pet_owners",
                      "group_members", "alerts_trash", "sky_classes"}
@@ -897,6 +903,14 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.31.0-beta.1", "2026-12-17", [
+        "[new] Spawn watch settings on the Alerts tab: turn it on or off (your list is kept), add and remove "
+        "watched enemies, how often it reminds you (or only the first time), whether it stays quiet while you're "
+        "fighting the enemy and for how long after it dies, and its sound, popup text and spoken text ({name} is "
+        "the enemy; leave Say empty for no speech), with a Test button. The Live tab's Spawn watch card links "
+        "there.",
+        "[fix] The Enemy name box in Spawn watch didn't match the other text boxes (it was white in the dark theme).",
+    ]),
     ("1.30.0", "2026-12-16", [
         "[new] Check for a new version from anywhere: click the version number in the top-left corner. It says "
         "\"checking…\", then \"up to date ✓\" or shows the Update button.",
@@ -2176,23 +2190,35 @@ class Engine:
         if d and d.group(1).lower() == key:
             st.update(dead=True, dead_ts=ts, engaged=None, seen=ts, line=msg)
             return
-        if st["dead"] and ts - st["dead_ts"] < int(self.cfg.get("spawn_watch_after_death", 15)):
+        quiet_after = max(0, min(600, int(self.cfg.get("spawn_watch_after_death", 15) or 0)))
+        if st["dead"] and ts - st["dead_ts"] < quiet_after:
             return   # the last lines of the kill (its spells fading, pets finishing up): not a new one yet
         fresh = st["dead"] or st["seen"] is None or ts - st["seen"] > 600
         st.update(seen=ts, dead=False, line=msg, since=ts if fresh else st["since"] or ts)
         # you, your pet or your group fighting it: no announcing while you're on it
+        quiet_fighting = self.cfg.get("spawn_watch_fighting_quiet", True)
         if any(name.lower() == key and self._involved(f) for name, f in self.active.items()):
             st["engaged"] = ts
-            return
-        if st["engaged"] and ts - st["engaged"] < 60:   # the fight just went quiet for a moment
-            return
-        st["engaged"] = None
-        repeat = max(10, int(self.cfg.get("spawn_watch_repeat", 30)))
-        if fresh or st["alerted"] is None or ts - st["alerted"] >= repeat:
+            if quiet_fighting:
+                return
+        elif st["engaged"] and ts - st["engaged"] < 60:   # the fight just went quiet for a moment
+            if quiet_fighting:
+                return
+        else:
+            st["engaged"] = None
+        repeat = int(self.cfg.get("spawn_watch_repeat", 30) or 0)
+        due = fresh or st["alerted"] is None or (repeat > 0 and ts - st["alerted"] >= max(10, repeat))
+        if due:
             st["alerted"] = ts
-            if live:
-                name = (self.cfg.get("spawn_watch") or {}).get(key, {}).get("name") or m.group(1)
-                self._fire("Spawn watch", f"{name} is up", msg, "alarm", f"{name} is up")
+            if live and self.cfg.get("spawn_watch_on", True):
+                self._spawn_alert(m.group(1), key, msg)
+
+    def _spawn_alert(self, found, key, line):
+        name = (self.cfg.get("spawn_watch") or {}).get(key, {}).get("name") or found
+        vals = SafeDict(name=name, line=line)
+        title = fmt(self.cfg.get("spawn_watch_title") or "{name} is up", vals)
+        self._fire("Spawn watch", title, line, self.cfg.get("spawn_watch_sound") or "alarm",
+                   fmt(self.cfg.get("spawn_watch_speak") or "", vals))
 
     def spawn_watch_rows(self):
         out = []
@@ -5801,8 +5827,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if p == "/api/spawn-watch":
                 # {"name": "...", "on": true/false} to add or remove; {"repeat": seconds} between reminders
-                if "repeat" in body:
-                    e.update_config({"spawn_watch_repeat": max(10, min(3600, int(body.get("repeat") or 30)))})
+                if "repeat" in body:   # 0: alert once, no reminders
+                    r = int(body.get("repeat") or 0)
+                    e.update_config({"spawn_watch_repeat": 0 if r <= 0 else max(10, min(3600, r))})
                 if body.get("name"):
                     with e.lock:
                         e.set_spawn_watch(body["name"], body.get("on", True))

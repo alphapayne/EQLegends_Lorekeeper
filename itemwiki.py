@@ -21,7 +21,7 @@ CACHE_DAYS = 7
 TAG_DAYS = 7              # the quest-item / tradeskill lists
 TAG_CATEGORIES = {"quest": "Category:Quest Items", "ts": "Category:Tradeskill Ingredient"}
 MISSING_DAYS = 1          # an item with no page yet: ask again tomorrow
-PARSER_VERSION = 2        # bump when parse_page changes: saved cards from an older parser are read again
+PARSER_VERSION = 3        # bump when parse_page changes: saved cards from an older parser are read again
 _lock = threading.Lock()
 
 
@@ -143,19 +143,46 @@ def _fact_rows(tbl):
     return facts
 
 
+def _same_name(a, b):
+    n = lambda x: re.sub(r"[\s_]+", " ", (x or "").replace("\u2019", "'").replace("`", "'")).strip().lower()
+    return n(a) == n(b)
+
+
+def _own_item_box(root, title):
+    """The page's own item stat box: the one titled with the page's name, or one at the very top of the page
+    (before any heading). An item box elsewhere belongs to something the page mentions, not to the page."""
+    for top in root.find_all("div", "itemtopbg"):
+        t = next(top.find_all("div", "itemtitle"), None)
+        if t is not None and _same_name(t.text(), title):
+            box = top.parent
+            data = next(box.find_all("div", "itemdata"), None) if box is not None else None
+            if data is not None:
+                return data
+    for i, el in enumerate(root.elements()):
+        if el.tag == "div" and "mw-heading" in el.cls() or i > 4:
+            break
+        data = next(el.find_all("div", "itemdata"), None) if not ("itemdata" in el.cls()) else el
+        if data is not None:
+            return data
+    return None
+
+
 def parse_page(title, html_text):
     """Turn a rendered wiki page into a dict: kind "item" (item pages), "npc" (mob pages), "zone" or "page"."""
     t = _Tree()
     t.feed(html_text)
     _drop_hover_boxes(t.root)
     root = next(t.root.find_all("div", "mw-parser-output"), t.root)
-    if next(root.find_all("div", "itemdata"), None) is None:
-        if next(root.find_all("table", "mobStatsBox"), None) is not None:
-            return _parse_npc(title, root)
+    # Creature and zone pages are recognised by their own tables first: they can carry item boxes too
+    if next(root.find_all("table", "mobStatsBox"), None) is not None:
+        return _parse_npc(title, root)
+    if next(root.find_all("table", "zoneTopTable"), None) is not None:
+        return _parse_other(title, root)
+    data = _own_item_box(root, title)
+    if data is None:
         return _parse_other(title, root)
     info = {"kind": "item", "name": title, "url": page_url(title), "stats": [], "notes": [], "value": None,
             "quests": [], "recipes": [], "crafted": [], "sold_by": [], "drops": []}
-    data = next(root.find_all("div", "itemdata"), None)
     if data is not None:
         info["stats"] = _lines(data.text())
     # walk the top-level blocks: notes until the first heading, then one section per heading

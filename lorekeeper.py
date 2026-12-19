@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.31.1"
+VERSION = "1.31.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -903,6 +903,12 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.31.2", "2026-12-19", [
+        "[fix] Some zone cards still showed an item (Frontier Mountains came up as a pair of sleeves): an item "
+        "box further down the page, outside the hover pop-ups, was read as the page's own. A page now counts as "
+        "an item only when its item box carries the page's own name or sits at the very top, and zone and NPC "
+        "pages are always shown as zones and NPCs. Saved cards are read again from the wiki.",
+    ]),
     ("1.31.1", "2026-12-18", [
         "[fix] Plane of Sky: quests marked done from your achievements or inventory file had no Undo button, so "
         "a class unlock bought from the in-game store couldn't be set back to not done. Undo now works on every "

@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS q_turnins(ts INTEGER, off INTEGER, npc TEXT, quest TE
   UNIQUE(ts, off, quest));
 CREATE TABLE IF NOT EXISTS q_adjust(item TEXT PRIMARY KEY, delta INTEGER);
 CREATE TABLE IF NOT EXISTS q_snapshot(ts INTEGER, item TEXT PRIMARY KEY, qty INTEGER);
+CREATE TABLE IF NOT EXISTS q_sky_undone(quest TEXT PRIMARY KEY, ts INTEGER);
 CREATE TABLE IF NOT EXISTS currency_ev(ts INTEGER, off INTEGER, item TEXT, delta INTEGER, reason TEXT,
   UNIQUE(ts, off, item, reason));
 CREATE TABLE IF NOT EXISTS q_gone(ts INTEGER, off INTEGER, item TEXT, reason TEXT, UNIQUE(ts, off, item));
@@ -438,6 +439,10 @@ class QuestEngine:
             for quest, n, ts in con.execute("SELECT quest, COUNT(*), MAX(ts) FROM q_turnins GROUP BY quest"):
                 done[quest], last[quest] = n, ts
             snap_ts = con.execute("SELECT MAX(ts) FROM q_snapshot").fetchone()[0]
+            try:   # quests you undid: what the achievements / inventory files say doesn't count for them
+                undone = {r[0] for r in con.execute("SELECT quest FROM q_sky_undone")}
+            except sqlite3.OperationalError:
+                undone = set()
         finally:
             con.close()
         want = {c.lower() for c in classes} if classes else None
@@ -459,16 +464,18 @@ class QuestEngine:
                     reqs.append({"name": r["name"], "kind": r["kind"], "need": r["quantity"], "have": have, "ok": ok,
                                  "island": r.get("island"), "drops_from": r.get("drops_from", ""),
                                  "hint": r.get("source_hint", ""), "no_drop": r.get("no_drop", False)})
-                    if r["kind"] == "rune" and not done.get(q["name"]) and not self.reward_done(q["rewards"], owned, ach_reqs):
+                    if r["kind"] == "rune" and not done.get(q["name"]) and (
+                            q["name"] in undone or not self.reward_done(q["rewards"], owned, ach_reqs)):
                         rune_need[r["name"]] = rune_need.get(r["name"], 0) + r["quantity"]
                 count = done.get(q["name"], 0)
                 # finished before Lorekeeper saw it: you own the reward, or the achievements file says so
-                via = None if count else self.reward_done(q["rewards"], owned, ach_reqs)
+                via = None if count or q["name"] in undone else self.reward_done(q["rewards"], owned, ach_reqs)
                 if via:
                     count = 1
                 shown = [rw + (f" ({REWARD_ALIASES[rw][0]} in EQ Legends)" if rw in REWARD_ALIASES else "") for rw in q["rewards"]]
                 qs.append({"name": q["name"], "giver": q["quest_giver"], "rewards": shown, "reqs": reqs,
                            "done": count, "last": last.get(q["name"]), "via": via,
+                           "undone": q["name"] in undone and not count,
                            "status": "done" if count else "ready" if ok_all else "progress",
                            "have_count": sum(1 for r in reqs if r["ok"]), "req_count": len(reqs)})
             out.append({"name": c["name"], "npc": c["quest_npc"], "quests": qs,
@@ -613,12 +620,16 @@ class QuestEngine:
         self.engine.db.commit()
 
     def set_sky_done(self, quest, done):
+        """Mark done, or undo. Undo also overrides the achievements / inventory files (a class unlock bought in
+        the store shows there as the reward), so the quest stays open until you do it or mark it done again."""
         db = self.engine.db
         if done:
             db.execute("INSERT OR IGNORE INTO q_turnins(ts, off, npc, quest, items, manual) VALUES (?,?,?,?,?,1)",
                        (int(time.time()), -1, "", quest, "{}"))
+            db.execute("DELETE FROM q_sky_undone WHERE quest=?", (quest,))
         else:
             db.execute("DELETE FROM q_turnins WHERE quest=?", (quest,))
+            db.execute("INSERT OR REPLACE INTO q_sky_undone(quest, ts) VALUES (?, ?)", (quest, int(time.time())))
         db.commit()
 
     def adjust_item(self, item, delta):

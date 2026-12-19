@@ -582,7 +582,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.31.0";
+const UI_VERSION = "1.31.1";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -2274,10 +2274,10 @@ function renderSky() {
     h += `<div class="card"><h3>${esc(c.name)} <span class="muted" style="text-transform:none">· ${esc(c.npc)} · ${c.done}/${c.total} done</span></h3><table>
       <tr><th class="l">Quest</th><th class="l">Status</th><th class="l">Needs</th><th class="l">Reward</th><th></th></tr>` +
       qs.map(q => `<tr><td class="l"><b>${esc(q.name.replace(c.name + " ", ""))}</b><div class="muted">${esc(q.giver)}</div></td>
-        <td class="l">${q.done ? `<span class="status-done">Done${q.done > 1 ? " ×" + q.done : ""}</span><div class="muted">${q.via ? "from your " + esc(q.via) + " file" : q.last ? dt(q.last) : ""}</div>` : q.status === "ready" ? `<span class="status-ready">Ready to turn in</span>` : `<span class="muted">${q.have_count}/${q.req_count} items</span>`}</td>
+        <td class="l">${q.done ? `<span class="status-done">Done${q.done > 1 ? " ×" + q.done : ""}</span><div class="muted">${q.via ? "from your " + esc(q.via) + " file" : q.last ? dt(q.last) : ""}</div>` : (q.status === "ready" ? `<span class="status-ready">Ready to turn in</span>` : `<span class="muted">${q.have_count}/${q.req_count} items</span>`) + (q.undone ? `<div class="muted" style="font-size:11px">undone by you</div>` : "")}</td>
         <td class="l" style="white-space:normal">${q.reqs.map(r => `<span class="chip ${q.done ? "" : r.ok ? "ok" : "miss"}" data-item="${esc(r.name)}" data-have="${r.have}" title="${esc([r.island ? "Island " + r.island : "", r.drops_from ? "drops from " + r.drops_from : "", r.no_drop ? "NO DROP" : "", "click to correct the count"].filter(Boolean).join(" · "))}">${esc(r.name)} ${r.have}/${r.need}${r.island ? ` <span class="muted">· I${r.island}${r.drops_from ? " " + esc(r.drops_from) : ""}</span>` : ""}</span>`).join("")}</td>
         <td class="l" style="white-space:normal">${esc(q.rewards.join(", "))}</td>
-        <td>${q.via ? "" : `<button class="btn" data-skydone="${esc(q.name)}" data-val="${q.done ? 0 : 1}">${q.done ? "Undo" : "Mark done"}</button>`}</td></tr>`).join("") + `</table></div>`;
+        <td><button class="btn" data-skydone="${esc(q.name)}" data-val="${q.done ? 0 : 1}" title="${q.done ? (q.via ? `Counted as done because your ${esc(q.via)} file shows the reward. Undo it to work on this quest again (for example, if you got the unlock from the store).` : "Count this quest as not done") : q.undone ? "You undid this one, so your achievements and inventory files don't count for it. Mark it done when you've done it." : "Count this quest as done"}">${q.done ? "Undo" : "Mark done"}</button></td></tr>`).join("") + `</table></div>`;
   }
   h += `<div class="muted">Quest data: <a href="${esc(d.source)}" target="_blank">EQL wiki</a>, compiled by the eqdps project (MIT).</div>`;
   $("#q-sky-body").innerHTML = h;

@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.31.0"
+VERSION = "1.31.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -903,6 +903,12 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.31.1", "2026-12-18", [
+        "[fix] Plane of Sky: quests marked done from your achievements or inventory file had no Undo button, so "
+        "a class unlock bought from the in-game store couldn't be set back to not done. Undo now works on every "
+        "quest, and Lorekeeper remembers it, so the files don't mark it done again; the quest shows \"undone by "
+        "you\" and its Wind Runes count toward what you need. Mark done (or turning it in) finishes it as usual.",
+    ]),
     ("1.31.0", "2026-12-18", [
         "[new] Spawn watch settings on the Alerts tab: turn it on or off (your list is kept), add and remove "
         "watched enemies, how often it reminds you in minutes and seconds (0 min 0 sec: only the first time), "

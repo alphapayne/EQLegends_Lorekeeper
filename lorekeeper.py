@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.31.0-beta.2"
+VERSION = "1.31.0-beta.3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -903,6 +903,16 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.31.0-beta.3", "2026-12-18", [
+        "[fix] Wiki cards for zones and NPCs sometimes showed an item instead (Kithicor Forest came up as a pair "
+        "of gloves, Dark Elf Corruptor as its loot). The wiki hides each mentioned item's stat box in its page "
+        "for the hover pop-up, and Lorekeeper read the first one as the page itself. Those pop-ups are now "
+        "ignored, and cards saved by the old version are read again from the wiki.",
+        "[new] Zone cards: monster levels, the zone's introduction, notable NPCs, unique items, related quests "
+        "and neighbouring zones (all clickable), plus /who name, respawn time and ZEM.",
+        "[improved] NPC cards show each drop's rate (Always, Common…) and the coin it carries on its own line, "
+        "instead of listing coin as loot.",
+    ]),
     ("1.31.0-beta.2", "2026-12-17", [
         "[improved] Spawn watch's reminder time is set in minutes and seconds (up to 59 seconds, 60 minutes at "
         "most), which makes long gaps between reminders easier to enter. 0 minutes 0 seconds still means only "

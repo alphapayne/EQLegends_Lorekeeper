@@ -21,6 +21,7 @@ CACHE_DAYS = 7
 TAG_DAYS = 7              # the quest-item / tradeskill lists
 TAG_CATEGORIES = {"quest": "Category:Quest Items", "ts": "Category:Tradeskill Ingredient"}
 MISSING_DAYS = 1          # an item with no page yet: ask again tomorrow
+PARSER_VERSION = 2        # bump when parse_page changes: saved cards from an older parser are read again
 _lock = threading.Lock()
 
 
@@ -101,10 +102,52 @@ def _link(a):
     return {"name": _clean(a.text()), "url": WIKI + href if href.startswith("/") else href}
 
 
+def _drop_hover_boxes(node):
+    """Remove the item pop-ups (<span class="hb">) the wiki puts next to every item link. Each holds that item's
+    whole stat box, so a zone or mob page that mentions items would otherwise read as one of those items."""
+    keep = []
+    for k in node.kids:
+        if isinstance(k, _Node):
+            if k.tag == "span" and "hb" in k.cls():
+                continue
+            _drop_hover_boxes(k)
+        keep.append(k)
+    node.kids = keep
+
+
+def _page_link(a):
+    """A link to another wiki page, or None for links to missing pages ("redlinks"), edit links and the like."""
+    href = a.attrs.get("href") or ""
+    if "new" in a.cls() or not href.startswith("/") or href.startswith("/index.php") or href.startswith("/File:"):
+        return None
+    return _link(a)
+
+
+def _fact_rows(tbl):
+    """Rows of a "label: value" info table (zoneTopTable, questTopTable), with the links in each value."""
+    facts = []
+    for tr in tbl.find_all("tr"):
+        th = next((k for k in tr.elements() if k.tag == "th"), None)
+        td = next((k for k in tr.elements() if k.tag == "td"), None)
+        if th is None or td is None:
+            continue
+        label = _clean(th.text()).rstrip(":").strip()
+        for k in td.find_all():   # crossed-out old values ("<s>75</s> 100") aren't the current one
+            if k.tag in ("s", "del", "strike"):
+                k.kids = []
+        value = _clean(td.text().replace("\n", " "))
+        if not label or not value:
+            continue
+        links = [l for l in (_page_link(a) for a in td.find_all("a")) if l and l["name"]]
+        facts.append({"label": label, "value": value, "links": links})
+    return facts
+
+
 def parse_page(title, html_text):
-    """Turn a rendered wiki page into a dict: kind "item" (item pages), "npc" (mob pages) or "page"."""
+    """Turn a rendered wiki page into a dict: kind "item" (item pages), "npc" (mob pages), "zone" or "page"."""
     t = _Tree()
     t.feed(html_text)
+    _drop_hover_boxes(t.root)
     root = next(t.root.find_all("div", "mw-parser-output"), t.root)
     if next(root.find_all("div", "itemdata"), None) is None:
         if next(root.find_all("table", "mobStatsBox"), None) is not None:
@@ -225,7 +268,7 @@ def _parse_npc(title, root):
     """A mob / NPC page: its stat block (race, class, level, zone, location...), description, loot, factions,
     related quests."""
     info = {"kind": "npc", "name": title, "url": page_url(title), "facts": [], "description": [],
-            "loot": [], "factions": [], "opposing": [], "related_quests": []}
+            "loot": [], "money": [], "factions": [], "opposing": [], "related_quests": []}
     box = next(root.find_all("table", "mobStatsBox"), None)
     for td in box.find_all("td"):
         b = next(td.find_all("b"), None)
@@ -255,32 +298,42 @@ def _parse_npc(title, root):
             txt = _clean(li.text())
             if not txt or txt.lower() == "none":
                 continue
-            info[key].append(dict(_link(a), text=txt) if a is not None else {"name": txt, "url": None, "text": txt})
+            if key == "loot" and a is None:
+                # coin: "1 - 1 Platinums" -> "1 platinum", "5 - 12 Golds" -> "5-12 gold"
+                m = re.match(r"(\d+)\s*-\s*(\d+)\s+(Platinum|Gold|Silver|Copper)s?\b", txt, re.I)
+                if m:
+                    lo, hi = m.group(1), m.group(2)
+                    info["money"].append(f"{lo if lo == hi else lo + '-' + hi} {m.group(3).lower()}")
+                    continue
+            if a is not None:
+                link = _link(a)
+                note = _clean(txt[len(link["name"]):]) if txt.startswith(link["name"]) else ""
+                info[key].append(dict(link, text=txt, note=note))
+            else:
+                info[key].append({"name": None, "url": None, "text": txt, "note": ""})
     return info
 
 
 def _parse_other(title, root):
     """Any other page (a zone, a quest, a faction): its first paragraphs and headings, as a short summary."""
-    paras, heads = [], []
+    paras, heads, intro_done = [], [], False
     for el in root.elements():
         if el.tag == "p":
             t = _clean(el.text().replace("\n", " "))
-            if len(t) > 3:
+            if len(t) > 3 and not (intro_done and paras):   # the introduction (or, without one, the first text)
                 paras.append(t)
         elif el.tag == "div" and "mw-heading" in el.cls():
-            heads.append(_clean(el.text()))
-        if sum(len(p) for p in paras) > 900:
-            break
+            intro_done = True
+            h = next((k for k in el.elements() if k.tag in ("h2", "h3", "h4")), None)
+            heads.append(_clean((h if h is not None else el).text()))
+    zone = next(root.find_all("table", "zoneTopTable"), None)
+    if zone is not None:   # zone pages: level range, monsters, notable NPCs, unique items, quests, neighbours…
+        return {"kind": "zone", "name": title, "url": page_url(title), "summary": paras[:3],
+                "facts": _fact_rows(zone), "sections": [h for h in heads if h.lower() != "contents"][:12]}
     for tbl in root.find_all("table"):   # quest pages: Start Zone / Quest Giver / Level table
         if "questTopTable" in tbl.cls():
-            facts = []
-            for tr in tbl.find_all("tr"):
-                th = next((k for k in tr.elements() if k.tag == "th"), None)
-                td = next((k for k in tr.elements() if k.tag == "td"), None)
-                if th is not None and td is not None:
-                    facts.append({"label": _clean(th.text()).rstrip(":"), "value": _clean(td.text())})
-            return {"kind": "page", "name": title, "url": page_url(title), "summary": paras[:3], "facts": facts,
-                    "sections": heads[:12]}
+            return {"kind": "page", "name": title, "url": page_url(title), "summary": paras[:3],
+                    "facts": _fact_rows(tbl), "sections": heads[:12]}
     return {"kind": "page", "name": title, "url": page_url(title), "summary": paras[:3], "facts": [],
             "sections": heads[:12]}
 
@@ -387,7 +440,7 @@ class ItemWiki:
         key = name.lower()
         with _lock:
             hit = self.cache.get(key)
-        if hit and not refresh:
+        if hit and not refresh and hit.get("pv") == PARSER_VERSION:
             age = time.time() - hit.get("fetched", 0)
             if age < (CACHE_DAYS if hit.get("found") else MISSING_DAYS) * 86400:
                 return dict(hit, cached=True)
@@ -410,6 +463,7 @@ class ItemWiki:
                         "quests": [], "recipes": [], "crafted": [], "sold_by": [], "drops": []}
             info["found"] = True
         info["fetched"] = time.time()
+        info["pv"] = PARSER_VERSION
         with _lock:
             self.cache[key] = info
             if len(self.cache) > 5000:   # keep the newest

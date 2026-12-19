@@ -20,6 +20,8 @@ header{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:
 .itag-ts{background:rgba(90,150,230,.16);color:#8fb6ea}
 .wikilink{cursor:pointer;color:inherit;border-bottom:1px dotted #7fb0f0}
 .wikilink:hover{color:#7fb0f0}
+.loclink{cursor:pointer;color:inherit;border-bottom:1px dotted #e0b050;white-space:nowrap}
+.loclink:hover{color:#e0b050}
 .itemlink{cursor:pointer;border-bottom:1px dotted var(--muted)}
 .itemlink:hover{color:var(--accent, #7fb0f0);border-bottom-color:currentColor}
 .nk{display:inline-block;font-size:11px;font-weight:600;padding:0 6px;border-radius:4px;margin-right:2px;vertical-align:1px}
@@ -580,7 +582,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.31.0-beta.3";
+const UI_VERSION = "1.31.0-beta.4";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -976,9 +978,33 @@ document.addEventListener("click", ev => {
   const inCard = !!el.closest(".modal-bg.itembox");
   showItem(el.dataset.item || el.dataset.page, false, inCard);
 }, true);
+/* Locations: click to copy an EverQuest /way command ("/way -775, -1400"), which marks it on the in-game map.
+   loose: any "number, number" (a card's Location line); strict: only "(y, x)" or "loc y, x" inside running text. */
+const LOC_LOOSE = /(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*-?\d+(?:\.\d+)?)?/g;
+const LOC_STRICT = /(?:\(\s*|\b(?:loc(?:ation)?:?|at|around|near)\s+)(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*-?\d+(?:\.\d+)?)?\s*\)?/gi;
+function locLinks(text, strict) {
+  const re = strict ? LOC_STRICT : LOC_LOOSE; re.lastIndex = 0;
+  let out = "", pos = 0, m;
+  while ((m = re.exec(text))) {
+    // in running text, "(2, 3)" is a count, not a place: coordinates are big, negative or decimal
+    if (strict && Math.max(Math.abs(+m[1]), Math.abs(+m[2])) < 50 && !/[-.]/.test(m[1] + m[2])) continue;
+    const cmd = `/way ${m[1]}, ${m[2]}`;
+    out += esc(text.slice(pos, m.index)) + `<span class="loclink" data-way="${esc(cmd)}" title="Click to copy ${esc(cmd)}, then paste it into EverQuest to mark it on your map">📍${esc(m[0])}</span>`;
+    pos = m.index + m[0].length;
+  }
+  return out + esc(text.slice(pos));
+}
+document.addEventListener("click", async ev => {
+  const el = ev.target.closest("[data-way]"); if (!el) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const ok = await copyText(el.dataset.way);
+  if (!el.dataset.orig) el.dataset.orig = el.innerHTML;
+  el.innerHTML = ok ? `✓ Copied ${esc(el.dataset.way)}` : `Couldn't copy: ${esc(el.dataset.way)}`;
+  clearTimeout(el._t); el._t = setTimeout(() => { el.innerHTML = el.dataset.orig; delete el.dataset.orig; }, 2500);
+}, true);
 // quest step text with its wiki links clickable (people, places, items): the step keeps the links from the page
 function linkify(text, links) {
-  if (!links || !links.length) return esc(text);
+  if (!links || !links.length) return locLinks(text, true);
   const spans = [];
   for (const l of links.slice().sort((a, b) => b.text.length - a.text.length)) {
     let at = -1, from = 0;
@@ -991,10 +1017,10 @@ function linkify(text, links) {
   spans.sort((a, b) => a[0] - b[0]);
   let out = "", pos = 0;
   for (const [a, b, page] of spans) {
-    out += esc(text.slice(pos, a)) + `<span class="wikilink" data-page="${esc(page)}" title="${esc(page)}: open on the EverQuest Legends Wiki">${esc(text.slice(a, b))}</span>`;
+    out += locLinks(text.slice(pos, a), true) + `<span class="wikilink" data-page="${esc(page)}" title="${esc(page)}: open on the EverQuest Legends Wiki">${esc(text.slice(a, b))}</span>`;
     pos = b;
   }
-  return out + esc(text.slice(pos));
+  return out + locLinks(text.slice(pos), true);
 }
 const wikiBack = [];
 function wikiA(o) { return o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.name)}</a>` : esc(o.name); }
@@ -1038,8 +1064,8 @@ async function showItem(name, refresh, fromCard, back) {
       const who = d.facts.filter(f => /^(race|class|level)$/i.test(f.label));
       const rest = d.facts.filter(f => !where.includes(f) && !who.includes(f));
       if (who.length) h += `<div class="muted" style="margin-top:4px">${who.map(f => `${esc(f.label)} <b>${esc(f.value)}</b>`).join(" · ")}</div>`;
-      if (where.length) h += sec("Where to find", where.map(f => `<div>${esc(f.label)}: ${/^zone$/i.test(f.label) ? `<span class="wikilink" data-page="${esc(f.value)}">${esc(f.value)}</span>${myZone && myZone.toLowerCase() === f.value.toLowerCase() ? ' <span class="tag">you are here</span>' : ""}` : `<b>${esc(f.value)}</b>`}</div>`).join(""));
-      if (d.description.length) h += sec("Notes", d.description.map(esc).join("<br>"));
+      if (where.length) h += sec("Where to find", where.map(f => `<div>${esc(f.label)}: ${/^zone$/i.test(f.label) ? `<span class="wikilink" data-page="${esc(f.value)}">${esc(f.value)}</span>${myZone && myZone.toLowerCase() === f.value.toLowerCase() ? ' <span class="tag">you are here</span>' : ""}` : `<b>${/^location$/i.test(f.label) ? locLinks(f.value) : esc(f.value)}</b>`}</div>`).join(""));
+      if (d.description.length) h += sec("Notes", d.description.map(t => locLinks(t, true)).join("<br>"));
       if (d.related_quests.length) h += sec("Related quests", d.related_quests.map(q => `<span class="pill">${wl(q)}</span>`).join(" "));
       if (d.loot.length || (d.money || []).length) h += sec("Known loot", d.loot.map(l => l.name ? itemLink(l.name) + (l.note ? ` <span class="muted">${esc(l.note)}</span>` : "") : esc(l.text)).join(", ")
         + ((d.money || []).length ? `<div class="muted" style="margin-top:2px">Coin: ${d.money.map(esc).join(", ")}</div>` : ""));
@@ -1061,7 +1087,7 @@ async function showItem(name, refresh, fromCard, back) {
     } else if (d.kind === "zone") {
       const F = re => d.facts.find(f => re.test(f.label));
       const quick = [[/^level of monsters$/i, "Monster levels"], [/^name in \/who$/i, "/who"], [/spawn timer/i, "Respawn"], [/^succor/i, "Succor"], [/^zem/i, "ZEM"]]
-        .map(([re, label]) => { const f = F(re); return f ? `${esc(label)} <b>${esc(f.value)}</b>` : ""; }).filter(Boolean);
+        .map(([re, label]) => { const f = F(re); return f ? `${esc(label)} <b>${/^succor/i.test(f.label) ? locLinks(f.value) : esc(f.value)}</b>` : ""; }).filter(Boolean);
       h += `<div class="muted" style="margin-top:4px">Zone${myZone && myZone.toLowerCase() === d.name.toLowerCase() ? ' · <span class="tag">you are here</span>' : ""}</div>`;
       if (quick.length) h += `<div style="margin-top:6px">${quick.join(" · ")}</div>`;
       if (d.summary.length) h += `<div style="margin-top:8px">${d.summary.map(esc).join("<br><br>")}</div>`;
@@ -1073,10 +1099,10 @@ async function showItem(name, refresh, fromCard, back) {
       const mobs = F(/^types of monsters$/i); if (mobs) shown.add(mobs);
       if (mobs) h += sec("Monsters", `<div class="muted">${esc(mobs.value)}</div>`);
       const other = d.facts.filter(f => !shown.has(f) && !/^(level of monsters|name in \/who|zone spawn timer|succor|zem)/i.test(f.label));
-      if (other.length) h += sec("More", other.map(f => `<div>${esc(f.label)}: ${linked(f)}</div>`).join(""));
+      if (other.length) h += sec("More", other.map(f => `<div>${esc(f.label)}: ${/loc|succor|evac|safe spot|bind/i.test(f.label) && !(f.links || []).length ? locLinks(f.value) : linked(f)}</div>`).join(""));
       if (d.sections.length) h += `<div class="muted" style="margin-top:8px;font-size:12px">On the page: ${d.sections.map(esc).join(" · ")}</div>`;
     } else {
-      if (d.facts.length) h += `<div style="margin-top:6px">${d.facts.map(f => `<div>${esc(f.label)}: <b>${linked(f)}</b></div>`).join("")}</div>`;
+      if (d.facts.length) h += `<div style="margin-top:6px">${d.facts.map(f => `<div>${esc(f.label)}: <b>${/loc|succor|evac/i.test(f.label) && !(f.links || []).length ? locLinks(f.value) : linked(f)}</b></div>`).join("")}</div>`;
       h += d.summary.length ? `<div style="margin-top:8px">${d.summary.map(esc).join("<br><br>")}</div>` : `<div class="muted" style="margin-top:8px">This page has no summary to show here.</div>`;
       if (d.sections.length) h += `<div class="muted" style="margin-top:8px;font-size:12px">On the page: ${d.sections.map(esc).join(" · ")}</div>`;
     }

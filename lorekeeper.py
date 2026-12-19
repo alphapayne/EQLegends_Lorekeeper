@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.31.0-beta.3"
+VERSION = "1.31.0-beta.4"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -903,6 +903,11 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.31.0-beta.4", "2026-12-18", [
+        "[new] Locations are clickable: click 📍-775, -1400 on an NPC card (or coordinates in its notes, in a "
+        "quest step, or a zone's succor point) to copy /way -775, -1400. Paste it into EverQuest to mark the "
+        "spot on your map.",
+    ]),
     ("1.31.0-beta.3", "2026-12-18", [
         "[fix] Wiki cards for zones and NPCs sometimes showed an item instead (Kithicor Forest came up as a pair "
         "of gloves, Dark Elf Corruptor as its loot). The wiki hides each mentioned item's stat box in its page "

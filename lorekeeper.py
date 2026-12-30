@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.31.2"
+VERSION = "1.32.0-beta.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -267,13 +267,15 @@ def looks_npc(name):
 
 class Stat:
     __slots__ = ("kind", "hits", "total", "min", "max", "crits", "crit_total", "misses",
-                 "avoids", "flags", "overheal")
+                 "avoids", "flags", "overheal", "min2", "max2")
 
     def __init__(self, kind):
         self.kind = kind
         self.hits = self.total = self.crits = self.crit_total = self.misses = self.overheal = 0
         self.min = None
         self.max = 0
+        self.min2 = None   # second-lowest and second-highest hit: what min and max become if one hit is taken
+        self.max2 = 0      # out (a killing blow, see without())
         self.avoids = {}
         self.flags = {}
 
@@ -282,14 +284,49 @@ class Stat:
         self.total += amount
         self.overheal += overheal
         if self.min is None or amount < self.min:
-            self.min = amount
+            self.min2, self.min = self.min, amount
+        elif self.min2 is None or amount < self.min2:
+            self.min2 = amount
         if amount > self.max:
-            self.max = amount
+            self.max2, self.max = self.max, amount
+        elif amount > self.max2:
+            self.max2 = amount
         if flags:
             self.flags[flags] = self.flags.get(flags, 0) + 1
             if "Critical" in flags or "Crippling" in flags or "Deadly" in flags or "Finishing" in flags:
                 self.crits += 1
                 self.crit_total += amount
+
+    @staticmethod
+    def _is_crit(flags):
+        return bool(flags) and ("Critical" in flags or "Crippling" in flags or "Deadly" in flags or "Finishing" in flags)
+
+    def without(self, amount, flags=None):
+        """A copy with one hit taken out (a killing blow, which EverQuest Legends cuts to the HP the mob had left)."""
+        c = Stat(self.kind)
+        for k in ("hits", "total", "crits", "crit_total", "misses", "overheal", "min", "max", "min2", "max2"):
+            setattr(c, k, getattr(self, k))
+        c.avoids, c.flags = dict(self.avoids), dict(self.flags)
+        if c.hits <= 0:
+            return c
+        c.hits -= 1
+        c.total -= amount
+        if flags:
+            c.flags[flags] = c.flags.get(flags, 0) - 1
+            if c.flags[flags] <= 0:
+                del c.flags[flags]
+            if self._is_crit(flags):
+                c.crits -= 1
+                c.crit_total -= amount
+        if c.hits == 0:
+            c.min, c.max = None, 0
+        else:
+            if amount == c.min:
+                c.min = c.min2 if c.min2 is not None else c.min
+            if amount == c.max:
+                c.max = c.max2 or c.max
+        c.min2, c.max2 = None, 0   # only one hit per fight is ever taken out
+        return c
 
     def miss(self, outcome):
         self.misses += 1
@@ -302,9 +339,10 @@ class Stat:
         self.crit_total += o.crit_total
         self.misses += o.misses
         self.overheal += o.overheal
-        if o.min is not None and (self.min is None or o.min < self.min):
-            self.min = o.min
-        self.max = max(self.max, o.max)
+        lows = sorted(v for v in (self.min, self.min2, o.min, o.min2) if v is not None)
+        highs = sorted((v for v in (self.max, self.max2, o.max, o.max2) if v), reverse=True)
+        self.min, self.min2 = (lows + [None, None])[:2]
+        self.max, self.max2 = (highs + [0, 0])[:2]
         for k, v in o.avoids.items():
             self.avoids[k] = self.avoids.get(k, 0) + v
         for k, v in o.flags.items():
@@ -332,6 +370,13 @@ class Stat:
         }
 
 
+# When True, every damage number (totals, DPS, average, min/max hit, crits, the DPS graph) leaves out killing
+# blows. EverQuest Legends cuts a killing blow to the HP the mob had left, so those hits read low. Set from
+# the "skip_killing_blows" setting.
+SKIP_KB = False
+KB_WINDOW = 2   # seconds between the last hit and the death line for that hit to count as the killing blow
+
+
 class Fight:
     def __init__(self, fid, enemy, ts, zone):
         self.id = fid
@@ -356,6 +401,34 @@ class Fight:
         self.loot = []                      # loot entries taken from this mob's corpse
         self.coin = 0                       # coin (copper) you got from its corpse
         self.hidden = None                  # "marked" / "auto" once it's taken out as not your fight
+        self.last_hit = None                # (attacker, ability, amount, flags, ts): the latest hit on the enemy
+        self.kb = None                      # the killing blow, the same shape, once the enemy dies
+
+    def view_out(self):
+        """Damage dealt, as it's shown: without the killing blow when that setting is on."""
+        if not SKIP_KB or not self.kb:
+            return self.out
+        src, ability, amount, flags, _ts = self.kb
+        abil = self.out.get(src)
+        st = abil.get(ability) if abil else None
+        if st is None or st.hits <= 0:
+            return self.out
+        out = dict(self.out)
+        out[src] = dict(abil)
+        out[src][ability] = st.without(amount, flags)
+        return out
+
+    def view_timeline(self):
+        if not SKIP_KB or not self.kb:
+            return self.timeline
+        src, _ability, amount, _flags, ts = self.kb
+        series = self.timeline.get(src)
+        if not series or ts not in series:
+            return self.timeline
+        tl = dict(self.timeline)
+        tl[src] = dict(series)
+        tl[src][ts] = max(0, tl[src][ts] - amount)
+        return tl
 
     @property
     def duration(self):
@@ -368,10 +441,10 @@ class Fight:
         return st
 
     def dmg_by(self, who):
-        return sum(s.total for s in self.out.get(who, {}).values())
+        return sum(s.total for s in self.view_out().get(who, {}).values())
 
     def total_out(self):
-        return sum(s.total for a in self.out.values() for s in a.values())
+        return sum(s.total for a in self.view_out().values() for s in a.values())
 
     def taken_by(self, who):
         return sum(s.total for s in self.inc.get(who, {}).values())
@@ -385,13 +458,14 @@ class Fight:
             "you": you, "you_dps": round(you / self.duration, 1), "total": total,
             "total_dps": round(total / self.duration, 1), "taken": self.taken_by("You"),
             "xp": round(self.xp, 3), "enc": self.enc,
+            "kb": {"by": self.kb[0], "ability": self.kb[1], "amount": self.kb[2]} if self.kb else None,
         }
 
 
 def you_row_abilities(fights):
     merged = {}
     for f in fights:
-        for name, st in f.out.get("You", {}).items():
+        for name, st in f.view_out().get("You", {}).items():
             merged.setdefault(name, Stat(st.kind)).merge(st)
     return [st.to_json(n, 1, 1) for n, st in merged.items()]
 
@@ -405,7 +479,8 @@ def mob_table(kills):
         if k["ttk"]:
             d["ttk"] += k["ttk"]
             d["ttk_n"] += 1
-        d["you"] += k["you"]
+        f = k.get("fight")
+        d["you"] += f.dmg_by("You") if f is not None else k["you"]   # (honours "leave out killing blows")
         d["xp"] += k["xp"]
         if k["killer"] == "You":
             d["you_kills"] += 1
@@ -466,7 +541,7 @@ def breakdown(fights, include_timeline=True):
     tl = defaultdict(lambda: defaultdict(int))
     tl_in = defaultdict(int)
     for f in fights:
-        for att, abil in f.out.items():
+        for att, abil in f.view_out().items():
             dst = out.setdefault(att, {})
             for name, st in abil.items():
                 dst.setdefault(name, Stat(st.kind)).merge(st)
@@ -485,7 +560,7 @@ def breakdown(fights, include_timeline=True):
                 dst.setdefault(key, Stat(st.kind)).merge(st)
         hostile_healers |= getattr(f, "hostile_healers", set())
         if include_timeline:
-            for att, series in f.timeline.items():
+            for att, series in f.view_timeline().items():
                 for t, v in series.items():
                     tl[att][t] += v
             for t, v in f.timeline_in.items():
@@ -617,6 +692,9 @@ def breakdown(fights, include_timeline=True):
         "active": any(not f.closed for f in fights),
         "killed": sum(1 for f in fights if f.killed), "count": len(fights),
         "total": grand, "dps": round(grand / combat, 1),
+        "kb": {"left_out": SKIP_KB, "count": sum(1 for f in fights if f.kb),
+               "damage": sum(f.kb[2] for f in fights if f.kb),
+               "yours": sum(1 for f in fights if f.kb and f.kb[0] == "You")},
         "combatants": combatants, "taken": taken, "healing": healing, "timeline": timeline,
         "xp": round(sum(f.xp for f in fights), 3),
         "loot": sorted(({k: v for k, v in e.items() if k != "off"} for f in fights for e in f.loot),
@@ -758,6 +836,7 @@ DEFAULT_CONFIG = {
     "pet_owners": {},
     "group_members": [],             # names seen joining your current group (from the log)
     "loot_watch": [],
+    "skip_killing_blows": False,     # leave killing blows out of damage numbers (they're cut to the mob's last HP)
     "update_online": True,           # check GitHub for a newer version
     "update_every_hours": 6,         # how often: 1, 3, 6, 12 or 24 hours (and a minute after starting)
     "update_channel": "stable",      # "stable": official releases only; "beta": test versions too
@@ -787,7 +866,7 @@ RESET_GROUPS = {
                   "spell_timers"],
     "alerts": ["alerts"],
     "spell_lists": ["spell_lists"],
-    "options": ["merge_pets", "encounter_gap", "app_window", "hide_bystander_fights", "update_online", "update_channel", "update_every_hours"],
+    "options": ["merge_pets", "encounter_gap", "app_window", "hide_bystander_fights", "update_online", "update_channel", "update_every_hours", "skip_killing_blows"],
     "a11y": ["a11y"],
     "loot": ["loot_watch", "track_items"],
     "spawn": ["spawn_watch_on", "spawn_watch_repeat", "spawn_watch_after_death", "spawn_watch_fighting_quiet",
@@ -903,6 +982,15 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.32.0-beta.1", "2026-12-30", [
+        "[new] Leave out killing blows: EverQuest Legends cuts the hit that kills a mob to the HP it had left, so "
+        "killing blows read low and pull averages down. Lorekeeper now spots them (the last hit on a mob within "
+        "2 seconds of its death), and with Leave out killing blows ticked, every damage number skips them: "
+        "totals, DPS and SDPS, each ability's average, min and max hit, crits, the DPS graphs, kills by mob, the "
+        "Fights list and copied damage reports. The switch is in the header of every fight breakdown (Live, "
+        "Fights, Runs), at the top of Session and in Settings > Options, and it says how many killing blows "
+        "there were and how much damage they made up.",
+    ]),
     ("1.31.2", "2026-12-19", [
         "[fix] Some zone cards still showed an item (Frontier Mountains came up as a pair of sleeves): an item "
         "box further down the page, outside the hover pop-ups, was read as the page's own. A page now counts as "
@@ -2159,6 +2247,8 @@ class Engine:
 
     # ---- alerts ------------------------------------------------------
     def _compile_alerts(self):
+        global SKIP_KB
+        SKIP_KB = bool(self.cfg.get("skip_killing_blows"))   # (set with the other settings-derived state)
         compiled = []
         for a in self.cfg.get("alerts", []):
             if not a.get("enabled") or not a.get("pattern"):
@@ -3102,6 +3192,11 @@ class Engine:
         new, is_pet = self.who(pet)
         fights = list(self.fights) + ([self._ooc] if getattr(self, "_ooc", None) else [])
         for f in fights:
+            for attr in ("kb", "last_hit"):
+                h = getattr(f, attr, None)
+                if h and h[0] == pet:
+                    ab = ("Pet: " + h[1]) if is_pet and not h[1].startswith("Pet: ") else h[1]
+                    setattr(f, attr, (new, ab) + tuple(h[2:]))
             if pet in f.out:
                 dst = f.out[new]
                 for ability, st in f.out.pop(pet).items():
@@ -3436,6 +3531,7 @@ class Engine:
             f.stat(f.out[src], ability, kind).hit(amount, flags)
             f.timeline[src][ts] += amount
             f.active[src].add(ts)
+            f.last_hit = (src, ability, amount, flags, ts)
             if src == "You" and not src_pet:
                 self._record(kind, ability, amount, flags, ts, enemy)
         else:
@@ -3587,6 +3683,8 @@ class Engine:
         you = total = 0
         ttk = 0
         if f:
+            if f.last_hit and 0 <= ts - f.last_hit[4] <= KB_WINDOW:
+                f.kb = f.last_hit   # the hit that killed it: cut to the HP it had left
             self._close(f, True, killer, off)
             you, total, ttk = f.dmg_by("You"), f.total_out(), f.duration
         self.killed_names.add(victim)
@@ -4321,6 +4419,9 @@ class Engine:
                 "you_dps_session": round(you_total / elapsed, 1),
                 "taken": taken, "heal_out": heal_out, "heal_in": heal_in,
                 "records": self.records, "mobs": mob_rows, "you": you_row,
+                "kb": {"left_out": SKIP_KB, "count": sum(1 for f in self.fights if f.kb),
+                       "damage": sum(f.kb[2] for f in self.fights if f.kb),
+                       "yours": sum(1 for f in self.fights if f.kb and f.kb[0] == "You")},
                 "xp_curve": xp_curve, "fight_dps": fight_dps,
                 "zone": self.zone,
             }

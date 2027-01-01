@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.4"
+VERSION = "1.33.0-beta.5"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -984,6 +984,12 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.5", "2027-01-01", [
+        "[improved] Gear planner: you type your stat cap as the game shows it, and it's used exactly as typed "
+        "(before, the planner added Planar Power and reincarnation bonuses on top of it, so a cap you typed from "
+        "the game came out too high). Each attribute has its own Cap box too, if one is different. With no cap "
+        "typed, nothing is capped.",
+    ]),
     ("1.33.0-beta.4", "2027-01-01", [
         "[new] Gear planner: Character stats and caps. Pick your race to see your expected stats (base from race, "
         "your three classes and AAs, plus gear, up to your cap), now and with the plan. Points over an attribute's "
@@ -2642,10 +2648,13 @@ class Engine:
         keep["level"] = int(lv) if str(lv or "").strip().isdigit() else None
         if "race" in keep:
             keep["race"] = keep["race"] if keep["race"] in gearplan.RACE_BASE else ""
-        for k in ("base_cap", "buff_room"):
-            if k in keep:
-                v = str(keep[k] if keep[k] is not None else "").strip()
-                keep[k] = int(float(v)) if re.fullmatch(r"\d+(\.\d+)?", v) else (None if k == "base_cap" else 0)
+        num = lambda v: int(float(str(v).strip())) if re.fullmatch(r"\d+(\.\d+)?", str(v if v is not None else "").strip()) else None
+        if "cap" in keep:
+            keep["cap"] = num(keep["cap"]) or None
+        if "buff_room" in keep:
+            keep["buff_room"] = num(keep["buff_room"]) or 0
+        if "caps" in keep:
+            keep["caps"] = {k: num(v) for k, v in (keep.get("caps") or {}).items() if k in gearplan.ATTRS and num(v)}
         if "ranks" in keep:
             keep["ranks"] = {k: max(0, min(int(float(v)), gearplan.CAP_AAS[k][2]))
                              for k, v in (keep.get("ranks") or {}).items()

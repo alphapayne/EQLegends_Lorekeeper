@@ -106,14 +106,12 @@ CLASS_MODS = {   # added for each of the trio's classes
     "PAL": {"STR": 10, "STA": 5, "WIS": 5, "CHA": 10}, "RNG": {"STR": 5, "STA": 10, "AGI": 10, "WIS": 5},
     "ROG": {"AGI": 15, "DEX": 15}, "SHD": {"STR": 10, "STA": 5, "INT": 10, "CHA": 5},
     "SHM": {"STA": 10, "WIS": 15, "CHA": 5}, "WAR": {"STR": 10, "STA": 15, "AGI": 5}, "WIZ": {"STA": 15, "INT": 15}}
-BASE_CAP = 510   # the wiki's attribute hard cap (its Statistics page isn't verified for EQL yet)
-# AAs that move stats or caps: (what, per rank, max rank, description)
+# AAs that add to stats or resists: (what, per rank, max rank, description). Caps aren't worked out from AAs:
+# several AAs raise them, so the player types the cap the game shows.
 CAP_AAS = {
-    "Planar Power": ("cap", 5, 5, "+5 to the seven attribute caps per rank"),
-    "Race Reincarnation: Human": ("cap", 5, 3, "+5 to attribute caps per rank"),
-    "Race Reincarnation: Half Elf": ("cap+resist", 3, 3, "+3 to attribute caps and all resists per rank"),
     "Innate Eminence": ("attr", 2, 15, "+2 to the seven attributes per rank (+30 at 15)"),
     "Innate Spell Resistance": ("resist", 2, 15, "+2 to cold, disease, fire, magic and poison per rank (+30 at 15)"),
+    "Race Reincarnation: Half Elf": ("resist", 3, 3, "+3 to all resists per rank"),
 }
 P_AA_GAIN = re.compile(rb'\] You have gained the ability "([^"]+)" at a cost')
 P_AA_UP = re.compile(rb"\] You have improved (.+?) (\d+) at a cost")
@@ -149,8 +147,9 @@ def scan_aa_ranks(path, state):
     return state["ranks"]
 
 
-def character_stats(race, trio, ranks, base_cap=BASE_CAP, buff_room=0):
-    """Base attributes (race + the trio's class modifiers + AAs), attribute caps, and AA resist bonuses."""
+def character_stats(race, trio, ranks, cap=None, caps=None, buff_room=0):
+    """Base attributes (race + the trio's class modifiers + AAs), the attribute caps the player typed (None: no cap
+    for that attribute), and AA resist bonuses."""
     r = lambda n: int(ranks.get(n) or 0)
     base = None
     if race in RACE_BASE:
@@ -160,10 +159,12 @@ def character_stats(race, trio, ranks, base_cap=BASE_CAP, buff_room=0):
                 base[k] += v
         for k in ATTRS:
             base[k] += 2 * r("Innate Eminence")
-    cap_add = 5 * r("Planar Power") + 5 * r("Race Reincarnation: Human") + 3 * r("Race Reincarnation: Half Elf")
-    cap = {k: (base_cap or BASE_CAP) + cap_add - (buff_room or 0) for k in ATTRS}
+    out = {}
+    for k in ATTRS:
+        v = (caps or {}).get(k) or cap
+        out[k] = v - (buff_room or 0) if v else None
     resist = {k: 2 * r("Innate Spell Resistance") + 3 * r("Race Reincarnation: Half Elf") for k in RESIST5}
-    return base, cap, resist
+    return base, out, resist
 
 
 # ---- item level scaling (Eye of Zomm / wiki engine, whole levels) ---------------------------------------------
@@ -559,7 +560,8 @@ class Model:
     def expected(self, k, gear):
         """What the character sheet would show for a stat from this much gear (no buffs)."""
         if self.base and k in ATTRS:
-            return min(self.base[k] + gear, self.cap[k])
+            c = (self.cap or {}).get(k)
+            return min(self.base[k] + gear, c) if c else self.base[k] + gear
         return gear + (self.resist_bonus or {}).get(k, 0)
 
     def usable(self, card):
@@ -727,7 +729,7 @@ class Model:
         useful = dict(totals)
         if self.base and self.cap:
             for k in ATTRS:
-                if k in useful:
+                if k in useful and self.cap.get(k):
                     useful[k] = max(0, min(useful[k], self.cap[k] - self.base[k]))
         stat_score = sum(v * self.w.get(k, 0) for k, v in useful.items())
         score += stat_score + sum(v for v, _ in best_focus.values())
@@ -927,7 +929,7 @@ def guess_trio(model_cards, items, hint=None):
 
 # ---- running it -----------------------------------------------------------------------------------------------
 DEFAULTS = {"trio": [], "stance": "", "invocation": "", "level": None, "weights": {}, "minimums": {},
-            "any_slot_all": False, "keep": [], "race": "", "base_cap": None, "buff_room": 0, "ranks": {}}
+            "any_slot_all": False, "keep": [], "race": "", "cap": None, "caps": {}, "buff_room": 0, "ranks": {}}
 POLITE = 0.15   # seconds between wiki requests that weren't already cached
 
 
@@ -1030,7 +1032,7 @@ class Planner:
         for k, v in (s.get("ranks") or {}).items():
             if k in CAP_AAS and v not in (None, ""):
                 ranks[k] = int(v)
-        char = character_stats(s.get("race"), trio, ranks, s.get("base_cap") or BASE_CAP, s.get("buff_room") or 0)
+        char = character_stats(s.get("race"), trio, ranks, s.get("cap"), s.get("caps"), s.get("buff_room") or 0)
         m = Model(cards, trio, level, weights, s.get("minimums"), s.get("any_slot_all"), spelldb=self.spell_get, char=char)
         keep = {}
         worn_idx = {}
@@ -1086,14 +1088,14 @@ class Planner:
             gn, gp = cur_tot.get(k, 0), plan_tot.get(k, 0)
             row = {"gear_now": gn, "gear_plan": gp, "now": m.expected(k, gn), "plan": m.expected(k, gp)}
             if base and k in ATTRS:
-                row.update(base=base[k], cap=cap[k], over_now=max(0, base[k] + gn - cap[k]),
-                           over_plan=max(0, base[k] + gp - cap[k]))
+                c = cap.get(k)
+                row.update(base=base[k], cap=c, cap_yours=(s.get("caps") or {}).get(k),
+                           over_now=max(0, base[k] + gn - c) if c else 0, over_plan=max(0, base[k] + gp - c) if c else 0)
             elif k in rbonus and rbonus[k]:
                 row["base"] = rbonus[k]
             expect[k] = row
-        character = {"race": s.get("race") or "", "races": sorted(RACE_BASE), "base_cap": s.get("base_cap") or BASE_CAP,
+        character = {"race": s.get("race") or "", "races": sorted(RACE_BASE), "cap": s.get("cap"),
                      "buff_room": s.get("buff_room") or 0, "expected": expect, "has_base": base is not None,
-                     "cap": cap["STR"] if cap else None,
                      "aas": [{"name": n, "what": d[0], "per": d[1], "max": d[2], "desc": d[3],
                               "log": (self.aa_ranks or {}).get(n), "yours": (s.get("ranks") or {}).get(n),
                               "used": ranks.get(n, 0)} for n, d in CAP_AAS.items()],
@@ -1101,8 +1103,8 @@ class Planner:
                                                if n.startswith(("Race Reincarnation", "Class Reincarnation"))],
                                               key=lambda x: x["name"])}
         if not base:
-            notes.append("Pick your race under Character stats and caps to see expected stats and stop counting "
-                         "attribute points past your cap.")
+            notes.append("Pick your race under Character stats and caps to see expected stats, and type your stat "
+                         "cap there to stop counting attribute points past it.")
         return {"trio": trio, "trio_guess": guess, "stance": stance, "invocation": inv_, "level": level,
                 "stances": [{"name": n, "desc": STANCES[n]["desc"]} for n in stances],
                 "invocations": [{"name": n, "desc": INVOCATIONS[n]["desc"]} for n in invs],

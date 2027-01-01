@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.32.0-beta.1"
+VERSION = "1.32.0-beta.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -374,6 +374,7 @@ class Stat:
 # blows. EverQuest Legends cuts a killing blow to the HP the mob had left, so those hits read low. Set from
 # the "skip_killing_blows" setting.
 SKIP_KB = False
+LATE_LOOT_WINDOW = 600   # Live: loot from a previous fight's corpse, up to 10 minutes after it died
 KB_WINDOW = 2   # seconds between the last hit and the death line for that hit to count as the killing blow
 
 
@@ -982,6 +983,16 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.32.0-beta.2", "2027-01-01", [
+        "[improved] Leave out killing blows is now the Exclude Killing Blows switch (a toggle instead of a "
+        "checkbox), right above Damage done on Live, Fights and Runs (below the copy buttons), and right above "
+        "Your abilities on Session.",
+        "[improved] Session: Your DPS per encounter and Cumulative XP % come after the Loot section.",
+        "[improved] Runs: the copy buttons are only above Damage done (no second set at the top).",
+        "[fix] Live: loot you took from a corpse after the next pull had started (still deciding in the loot "
+        "window) didn't show, because Live had moved on to the new fight. It now shows in Live's Loot card, "
+        "marked \"previous fight\", and stays with the fight it came from on the Fights tab.",
+    ]),
     ("1.32.0-beta.1", "2026-12-30", [
         "[new] Leave out killing blows: EverQuest Legends cuts the hit that kills a mob to the HP it had left, so "
         "killing blows read low and pull averages down. Lorekeeper now spots them (the last hit on a mob within "
@@ -4287,7 +4298,19 @@ class Engine:
             recent = self.fights[-300:]
             mine = [f.enc for f in recent if self._counts_as_mine(f)]
             fights = [f for f in recent if mine and f.enc == mine[-1]] or fights
-        return breakdown(fights) if fights else None
+        if not fights:
+            return None
+        b = breakdown(fights)
+        # Loot from an earlier fight's corpse, taken after this encounter began (you were still in the loot
+        # window when the next pull started): show it here too, so Live doesn't lose it.
+        start, ids = min(f.start for f in fights), {f.id for f in fights}
+        late = [dict({k: v for k, v in e.items() if k != "off"}, from_fight=f.enemy, late=True)
+                for f in self.fights[-60:] if f.id not in ids and f.loot and not f.hidden
+                for e in f.loot if e["ts"] >= start - 1 and 0 <= e["ts"] - f.last <= LATE_LOOT_WINDOW]
+        if late:
+            b["loot"] = sorted(b["loot"] + late, key=lambda e: e["ts"])
+            b["late_loot"] = len(late)
+        return b
 
     def _counts_as_mine(self, f):
         return self._involved(f) or self._fight_key(f) in set(self.cfg.get("my_fights") or [])

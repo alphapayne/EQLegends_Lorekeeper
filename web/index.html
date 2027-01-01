@@ -22,6 +22,15 @@ header{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:
 .wikilink:hover{color:#7fb0f0}
 .loclink{cursor:pointer;color:inherit;border-bottom:1px dotted #e0b050;white-space:nowrap}
 .loclink:hover{color:#e0b050}
+.switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;white-space:nowrap}
+.switch input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.switch .track{position:relative;width:34px;height:18px;border-radius:9px;background:var(--line,#3a3f4a);transition:background .15s;flex:none}
+.switch .track::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#d8dbe0;transition:transform .15s}
+.switch input:checked + .track{background:var(--accent,#e0a040)}
+.switch input:checked + .track::after{transform:translateX(16px);background:#fff}
+.switch input:focus-visible + .track{outline:2px solid var(--accent,#e0a040);outline-offset:2px}
+.switch input:disabled + .track{opacity:.6}
+@media (prefers-reduced-motion: reduce){.switch .track,.switch .track::after{transition:none}}
 .itemlink{cursor:pointer;border-bottom:1px dotted var(--muted)}
 .itemlink:hover{color:var(--accent, #7fb0f0);border-bottom-color:currentColor}
 .nk{display:inline-block;font-size:11px;font-weight:600;padding:0 6px;border-radius:4px;margin-right:2px;vertical-align:1px}
@@ -488,8 +497,8 @@ a{color:var(--blue)}
     <div style="margin-top:10px"><b>Marked as allies</b> <span class="muted">(with <b>ally?</b> in Damage done: always counted on your side)</span><div id="set-allies"></div></div>
     <div style="margin-top:10px"><label><input type="checkbox" id="set-bystander"> Hide fights nearby that you, your pet and your group had no part in</label>
       <span class="muted">(no damage dealt, taken or healed, and no XP or loot; they're listed under Fights &gt; Hidden fights)</span></div>
-    <div style="margin-top:10px"><label><input type="checkbox" id="set-kb"> Leave killing blows out of damage numbers</label>
-      <span class="muted">(EverQuest Legends cuts the hit that kills a mob to the HP it had left; this leaves those hits out of totals, DPS, averages, min/max and crits everywhere. The same switch is in each fight's header.)</span></div>
+    <div style="margin-top:10px"><label class="switch"><input type="checkbox" role="switch" id="set-kb"><span class="track" aria-hidden="true"></span>Exclude Killing Blows</label>
+      <span class="muted">(EverQuest Legends cuts the hit that kills a mob to the HP it had left; this leaves those hits out of totals, DPS, averages, min/max and crits everywhere. The same switch is above Damage done on Live, Fights and Runs, and above Your abilities on Session.)</span></div>
     <div style="margin-top:10px"><label><input type="checkbox" id="set-window"> Open Lorekeeper in its own window (no tabs, address bar or menus)</label>
       <span id="set-window-msg" class="muted"></span></div>
     <div style="margin-top:10px">Group fights into one encounter when a new mob is engaged within
@@ -584,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.32.0-beta.1";
+const UI_VERSION = "1.32.0-beta.2";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -688,10 +697,10 @@ const expanded = {};
 function youOpen() { try { return localStorage.getItem("lk-you-open") !== "0"; } catch (e) { return true; } }
 /* Killing blows: EverQuest Legends cuts the hit that kills a mob to the HP it had left, so it reads low.
    One setting leaves them out of every damage number; the switch sits in each breakdown's header. */
-function kbToggle(b) {
+function kbToggle(b, style = "margin:6px 0 8px") {
   const kb = b.kb || {count: 0, damage: 0, left_out: !!(cfg && cfg.skip_killing_blows)};
-  const note = kb.count ? (kb.left_out ? `${int(kb.count)} left out, ${int(kb.damage)} damage` : `${int(kb.count)} here`) : "";
-  return ` · <label class="kbtoggle" title="EverQuest Legends cuts the hit that kills a mob to the HP it had left, so killing blows read lower than normal hits. Tick this to leave them out of every damage number: totals, DPS, average, min and max hit, crits, the DPS graph and copied reports. It applies everywhere (Live, Fights, Session, Runs)." style="cursor:pointer;white-space:nowrap"><input type="checkbox" data-kbtoggle ${kb.left_out ? "checked" : ""}> Leave out killing blows</label>${note ? ` <span class="muted">(${note})</span>` : ""}`;
+  const note = kb.count ? (kb.left_out ? `${int(kb.count)} excluded, ${int(kb.damage)} damage` : `${int(kb.count)} here`) : "";
+  return `<div class="toolbar kbrow" style="${style}"><label class="switch kbtoggle" title="EverQuest Legends cuts the hit that kills a mob to the HP it had left, so killing blows read lower than normal hits. Turn this on to exclude them from every damage number: totals, DPS, average, min and max hit, crits, the DPS graph and copied reports. It applies everywhere (Live, Fights, Session, Runs)."><input type="checkbox" role="switch" data-kbtoggle ${kb.left_out ? "checked" : ""}><span class="track" aria-hidden="true"></span>Exclude Killing Blows</label>${note ? `<span class="muted">(${note})</span>` : ""}</div>`;
 }
 document.addEventListener("change", async ev => {
   const c = ev.target.closest("[data-kbtoggle]"); if (!c) return;
@@ -713,7 +722,7 @@ function breakdownHTML(b, key, opts = {}) {
   bdByKey[key] = b; bdHeadByKey[key] = opts.reportHead || null;
   const oneFoe = (b.mobs && b.mobs.length === 1) ? b.mobs[0].enemy : (!b.mobs && (b.enemies || []).length === 1 ? b.enemies[0] : null);
   let h = `<div class="title">${esc(b.title)}${oneFoe ? watchBtn(oneFoe) : ""} ${b.active ? '<span class="tag" style="color:var(--good)">ACTIVE</span>' : b.killed ? '<span class="tag">killed</span>' : ''}</div>
-  <div class="sub">${esc(b.zone)} · ${dt(b.start)} · ${dur(b.duration)}${b.count > 1 ? ` · ${b.count} fights, ${b.killed} kills` : ""}${b.xp ? ` · ${b.xp.toFixed(2)}% XP` : ""}${kbToggle(b)}</div>
+  <div class="sub">${esc(b.zone)} · ${dt(b.start)} · ${dur(b.duration)}${b.count > 1 ? ` · ${b.count} fights, ${b.killed} kills` : ""}${b.xp ? ` · ${b.xp.toFixed(2)}% XP` : ""}</div>
   <div class="kpis">
     <div class="kpi"><div class="l">Your DPS</div><div class="v" style="color:var(--accent)">${num(you?.dps)}</div><div class="s">SDPS ${num(you?.sdps)}${you?.pet ? ` · pet ${num(you.pet_dps)}` : ""}</div></div>
     <div class="kpi"><div class="l">Your damage</div><div class="v">${int(you?.total)}</div><div class="s">${pct(you?.pct)} of total</div></div>
@@ -723,7 +732,7 @@ function breakdownHTML(b, key, opts = {}) {
     <div class="kpi"><div class="l">Damage taken</div><div class="v">${int(takenYou?.total)}</div><div class="s">${num(takenYou?.dtps)}/s · avoided ${pct(takenYou?.avoid_pct)}</div></div>
   </div>`;
   const rows = sortRows(key + ":c", b.combatants, "total");
-  h += reportBar(b, key, "margin:14px 0 6px") + `
+  h += reportBar(b, key, "margin:14px 0 2px") + kbToggle(b, "margin:2px 0 6px") + `
     <div class="card" style="margin-top:0"><h3>Damage done</h3><table>
     <tr>${th(key+":c","name","Combatant")}${th(key+":c","total","Damage")}${th(key+":c","pct","%")}${th(key+":c","dps","DPS")}${th(key+":c","sdps","SDPS")}${th(key+":c","pet_dps","Pet DPS")}${th(key+":c","active","Active")}${th(key+":c","hits","Hits")}${th(key+":c","acc","Acc")}${th(key+":c","critpct","Crit")}${th(key+":c","max","Max")}</tr>`;
   const maxT = Math.max(1, ...b.combatants.map(c => c.total));
@@ -873,11 +882,11 @@ function abilityTable(sk, list) {   // one combatant's (or pet's) attacks
 function lootCard(b) {   // what dropped from this fight's corpses (yours and your group's)
   const loot = b.loot || [];
   if (!loot.length && !b.coin && !b.killed) return "";
-  const many = (b.enemies || []).length > 1, others = loot.some(r => r.looter !== "You");
+  const many = (b.enemies || []).length > 1 || loot.some(r => r.late), others = loot.some(r => r.looter !== "You");
   let h = `<div class="card"><h3>Loot${loot.length ? ` (${loot.reduce((a, r) => a + r.qty, 0)})` : ""}${b.coin ? ` · coin ${coin(b.coin)}` : ""}</h3>`;
   if (!loot.length) return h + `<div class="muted">${b.active ? "Nothing looted yet." : "No items looted."}</div></div>`;
   h += `<table><tr><th class="l">Item</th><th>Qty</th>${others ? '<th class="l">Looted by</th>' : ""}${many ? '<th class="l">From</th>' : ""}<th class="l">Result</th><th>Time</th></tr>` +
-    loot.map(r => `<tr><td class="l wrap">${itemLink(r.item)}</td><td>${r.qty}</td>${others ? `<td class="l${r.looter === "You" ? "" : " muted"}">${esc(r.looter)}</td>` : ""}${many ? `<td class="l wrap muted">${esc(r.source)}</td>` : ""}<td class="l muted">${esc(r.dest)}${r.value ? " " + coin(r.value) : ""}</td><td class="muted">${clock(r.ts)}</td></tr>`).join("") + `</table></div>`;
+    loot.map(r => `<tr><td class="l wrap">${itemLink(r.item)}</td><td>${r.qty}</td>${others ? `<td class="l${r.looter === "You" ? "" : " muted"}">${esc(r.looter)}</td>` : ""}${many ? `<td class="l wrap muted">${esc(r.source)}${r.late ? ` <span class="tag" title="Looted after this fight began, from the corpse of an earlier fight (you were still in the loot window when the next pull started). It's also kept with that fight on the Fights tab.">previous fight</span>` : ""}</td>` : ""}<td class="l muted">${esc(r.dest)}${r.value ? " " + coin(r.value) : ""}</td><td class="muted">${clock(r.ts)}</td></tr>`).join("") + `</table></div>`;
   return h;
 }
 function takenFrom(b, enemy) {
@@ -1391,7 +1400,7 @@ function renderSession() {
   if (typingTracker()) return;   // don't redraw under someone typing the tracked words
   const s = sess; if (!s || s.empty) { $("#session-body").innerHTML = `<div class="empty">${s && s.error ? esc(s.error) : sessPick === "current" ? "No data yet: the session starts when you log in (or open a log with history in Settings)." : "Nothing in that session."}</div>`; return; }
   const y = s.you;
-  let h = `<div class="sub" style="margin:0 0 8px">${kbToggle(s).replace(/^ · /, "")}</div><div class="kpis">
+  let h = `<div class="kpis">
     <div class="kpi"><div class="l">Session</div><div class="v">${dur(s.elapsed)}</div><div class="s">in combat ${dur(s.combat)} (${pct(s.uptime)})</div></div>
     <div class="kpi"><div class="l">Kills</div><div class="v">${int(s.kills)}</div><div class="s">${num(s.kph)} / hour</div></div>
     <div class="kpi"><div class="l">Experience</div><div class="v">${s.xp.toFixed(2)}%</div><div class="s">${num(s.xp_hr)}% / hour</div></div>
@@ -1402,12 +1411,13 @@ function renderSession() {
     <div class="kpi"><div class="l">Coin</div><div class="v" style="font-size:17px">${coin(s.income)}</div><div class="s">${coin(s.income_hr)} / hour</div></div>
     <div class="kpi"><div class="l">Items looted</div><div class="v">${int(s.loot_count)}</div><div class="s">auto-sold ${coin(s.coin.autosell)}</div></div>
     <div class="kpi"><div class="l">Deaths</div><div class="v ${s.deaths.length ? "bad" : ""}">${s.deaths.length}</div><div class="s">${s.deaths.length ? "last: " + esc(s.deaths[s.deaths.length - 1].killer || "?") : "clean run"}</div></div>
-  </div>
-  <div class="grid2">
+  </div>`;
+  h += trackerCard(s, "sess") + lootItemsCard(s, "sess");
+  h += `<div class="grid2">
     <div class="card"><h3>Your DPS per encounter</h3><canvas id="c-fdps"></canvas></div>
     <div class="card"><h3>Cumulative XP %</h3><canvas id="c-xp"></canvas></div>
   </div>`;
-  h += trackerCard(s, "sess") + lootItemsCard(s, "sess");
+  h += kbToggle(s, "margin:14px 0 4px");
   if (y) {
     h += `<div class="card"><h3>Your abilities — whole session (${y.abilities.length})</h3><div class="scroll"><table><tr>${th("sa","name","Ability")}${th("sa","total","Damage")}${th("sa","pct","%")}${th("sa","dps","DPS")}${th("sa","hits","Hits")}${th("sa","misses","Miss")}${th("sa","acc","Acc")}${th("sa","avg","Avg")}${th("sa","min","Min")}${th("sa","max","Max")}${th("sa","critpct","Crit %")}${th("sa","avgnorm","Avg norm")}${th("sa","avgcrit","Avg crit")}<th class="l">Notes</th></tr>` +
       sortRows("sa", y.abilities, "total").map(a => { const notes = Object.entries({...(a.avoids || {}), ...(a.flags || {})}).map(([k, v]) => `${k} ${v}`).join(", ");
@@ -1532,7 +1542,7 @@ function renderRuns() {
   if (!v || v.empty) { $("#run-body").innerHTML = `<div class="empty">Pick a run above.</div>`; return; }
   const hrs = Math.max(1, v.elapsed) / 3600;
   let h = `<div class="title">${esc(v.zones.join(" + "))}${v.open ? ' <span class="tag" style="color:var(--good)">YOU ARE HERE</span>' : ""}</div>
-    <div class="sub">${dt(v.start)} – ${v.open ? "now" : dt(v.end)} · ${dur(v.elapsed)} in zone${v.ids.length > 1 ? ` · ${v.ids.length} runs combined` : ""}</div><!--runreport-->`;
+    <div class="sub">${dt(v.start)} – ${v.open ? "now" : dt(v.end)} · ${dur(v.elapsed)} in zone${v.ids.length > 1 ? ` · ${v.ids.length} runs combined` : ""}</div>`;
   if (v.partial.length) {
     const p = v.partial[0];
     h += `<div class="card" style="border-color:var(--accent)"><b>Lorekeeper started after you entered ${esc(p.zone)}</b> (at ${clock(p.entered)}), so this run is missing the time before ${clock(p.start)}.
@@ -1561,7 +1571,6 @@ function renderRuns() {
       ${v.crawls.length ? `<h3 style="margin-top:14px">Dungeon Crawls</h3>${v.crawls.map(c => `<div>${clock(c.ts)} — ${esc(c.zone)}</div>`).join("")}` : ""}</div></div>`;
   const runHead = `${v.zones.join(" + ")} run (${dur(v.elapsed)}, ${int(v.kills)} kill${v.kills === 1 ? "" : "s"})`;
   const fightHTML = v.fight ? breakdownHTML(v.fight, "run", {noLoot: true, reportHead: runHead}) : `<div class="muted">No fights.</div>`;
-  if (v.fight) h = h.replace("<!--runreport-->", reportBar(v.fight, "run", "margin:8px 0 4px"));
   h += `<h3 style="margin:16px 0 6px">Damage in this run</h3>` + fightHTML;
   const keep = window.scrollY;
   $("#run-body").innerHTML = h;

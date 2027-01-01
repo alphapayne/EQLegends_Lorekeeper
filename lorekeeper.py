@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.32.0-beta.2"
+VERSION = "1.32.0-beta.3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -983,6 +983,9 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.32.0-beta.3", "2027-01-01", [
+        "[improved] More room between the copy buttons and the Exclude Killing Blows switch on Live, Fights and Runs.",
+    ]),
     ("1.32.0-beta.2", "2027-01-01", [
         "[improved] Leave out killing blows is now the Exclude Killing Blows switch (a toggle instead of a "
         "checkbox), right above Damage done on Live, Fights and Runs (below the copy buttons), and right above "

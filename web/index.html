@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.32.0-beta.2";
+const UI_VERSION = "1.32.0-beta.3";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -732,7 +732,7 @@ function breakdownHTML(b, key, opts = {}) {
     <div class="kpi"><div class="l">Damage taken</div><div class="v">${int(takenYou?.total)}</div><div class="s">${num(takenYou?.dtps)}/s · avoided ${pct(takenYou?.avoid_pct)}</div></div>
   </div>`;
   const rows = sortRows(key + ":c", b.combatants, "total");
-  h += reportBar(b, key, "margin:14px 0 2px") + kbToggle(b, "margin:2px 0 6px") + `
+  h += reportBar(b, key, "margin:14px 0 0") + kbToggle(b, "margin:12px 0 10px") + `
     <div class="card" style="margin-top:0"><h3>Damage done</h3><table>
     <tr>${th(key+":c","name","Combatant")}${th(key+":c","total","Damage")}${th(key+":c","pct","%")}${th(key+":c","dps","DPS")}${th(key+":c","sdps","SDPS")}${th(key+":c","pet_dps","Pet DPS")}${th(key+":c","active","Active")}${th(key+":c","hits","Hits")}${th(key+":c","acc","Acc")}${th(key+":c","critpct","Crit")}${th(key+":c","max","Max")}</tr>`;
   const maxT = Math.max(1, ...b.combatants.map(c => c.total));

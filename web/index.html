@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.2";
+const UI_VERSION = "1.33.0-beta.3";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -2003,7 +2003,12 @@ function renderGear() {
   if (d.error) { el.innerHTML = `<div class="empty bad">${esc(d.error)}</div>`; return; }
   const r = d.result, st = d.settings || {}, job = d.job || {};
   const inv = d.files.inventory || {};
-  const trio = (r && r.trio) || st.trio || [];
+  const trio = (st.trio || []).length ? st.trio : (r && r.trio) || [];
+  // stances and invocations the trio has (all of them, marked with their classes, until there's a trio)
+  const gpOpts = (table, cur) => Object.entries(table || {}).filter(([n, x]) => !trio.length || x.classes.some(c => trio.includes(c)))
+    .map(([n, x]) => `<option${n === cur ? " selected" : ""} title="${esc(x.desc)}">${esc(n)}</option>`).join("");
+  const curStance = st.stance || (r && r.stance) || "", curInv = st.invocation || (r && r.invocation) || "";
+  const descOf = (table, n) => n && table && table[n] ? `<div class="muted">${esc(n)}: ${esc(table[n].desc)}</div>` : "";
   const clsOpts = sel => `<option value="">—</option>` + Object.entries(d.classes).map(([c, n]) => `<option value="${c}"${c === sel ? " selected" : ""}>${esc(n)}</option>`).join("");
   let h = gpFiles(d.files);
   if (!inv.mtime) {
@@ -2013,16 +2018,15 @@ function renderGear() {
   const guess = r && r.trio_guess && !(st.trio || []).length ? ` <span class="muted">Guessed from your worn gear (${r.trio_guess.map(c => d.classes[c]).join(", ")}): the game's export doesn't say which trio is active.</span>` : "";
   h += `<div class="card"><div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:0">
       <b>Trio</b> ${[0, 1, 2].map(i => `<select data-gp-trio="${i}">${clsOpts(trio[i])}</select>`).join("")}
-      <b style="margin-left:10px">Stance</b> <select id="gp-stance"><option value="">None</option>${(r ? r.stances : []).map(x => `<option${x.name === (r.stance) ? " selected" : ""} title="${esc(x.desc)}">${esc(x.name)}</option>`).join("")}</select>
-      <b>Invocation</b> <select id="gp-inv"><option value="">None</option>${(r ? r.invocations : []).map(x => `<option${x.name === (r.invocation) ? " selected" : ""} title="${esc(x.desc)}">${esc(x.name)}</option>`).join("")}</select>
+      <b style="margin-left:10px">Stance</b> <select id="gp-stance"><option value="">None</option>${gpOpts(d.stances, curStance)}</select>
+      <b>Invocation</b> <select id="gp-inv"><option value="">None</option>${gpOpts(d.invocations, curInv)}</select>
       <b>Level</b> <input id="gp-level" type="number" min="1" max="70" style="width:60px" value="${esc(st.level || "")}" placeholder="${esc(d.level || "")}" title="Leave empty to use the level from your log">
       <label title="Off: the two Any Slot positions take items that fit Primary or Secondary (what EverQuest Legends exports show there). On: any item."><input type="checkbox" id="gp-any"${st.any_slot_all ? " checked" : ""}> Any Slot takes anything</label>
       <button class="btn primary" id="gp-run">Plan</button>
       <button class="btn" id="gp-refresh" title="Look every item up on the wiki again (slower)">Re-read wiki cards</button>
       <span id="gp-msg"></span></div>
     <div style="margin-top:6px">${guess}</div>
-    ${r && r.stance && r.stances.find(x => x.name === r.stance) ? `<div class="muted" style="margin-top:4px">${esc(r.stance)}: ${esc(r.stances.find(x => x.name === r.stance).desc)}</div>` : ""}
-    ${r && r.invocation && r.invocations.find(x => x.name === r.invocation) ? `<div class="muted">${esc(r.invocation)}: ${esc(r.invocations.find(x => x.name === r.invocation).desc)}</div>` : ""}
+    <div style="margin-top:4px">${descOf(d.stances, curStance)}${descOf(d.invocations, curInv)}</div>
   </div>`;
   const top = h;
   h = ["looking", "planning", "error"].includes(job.state) ? `<div class="card" style="padding:8px 14px">${job.state === "looking" ? `<div class="muted" style="margin-top:6px">Looking up ${esc(job.phase || "items")} on the EverQuest Legends Wiki… ${job.total ? `${job.done} of ${job.total}` : ""} <span class="muted">(only the first time: cards are kept for a week)</span></div>`

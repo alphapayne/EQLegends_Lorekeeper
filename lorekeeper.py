@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.2"
+VERSION = "1.33.0-beta.3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -984,6 +984,11 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.3", "2027-01-01", [
+        "[fix] Gear planner: the Stance and Invocation drop-downs were empty until the first plan finished "
+        "(a minute or two while items are looked up on the wiki). They now list your trio's stances and "
+        "invocations straight away, and follow the trio as you pick it.",
+    ]),
     ("1.33.0-beta.2", "2027-01-01", [
         "[fix] Gear planner: the trio, stance and invocation drop-downs closed as soon as you opened them while "
         "the planner was looking items up, because the progress line redrew the whole page every second. The "
@@ -2685,7 +2690,9 @@ class Engine:
         return {"job": p.job, "result": gearplan.public(p.result), "settings": self.gear_settings(),
                 "planned_from": getattr(self, "gearplan_from", None),
                 "files": self.gear_files(), "char": self.char, "level": getattr(self, "level", None),
-                "classes": gearplan.CLASSES, "has_spells": bool(self.spellbook.names())}
+                "classes": gearplan.CLASSES, "has_spells": bool(self.spellbook.names()),
+                "stances": {n: {"classes": d["classes"].split(), "desc": d["desc"]} for n, d in gearplan.STANCES.items()},
+                "invocations": {n: {"classes": d["classes"].split(), "desc": d["desc"]} for n, d in gearplan.INVOCATIONS.items()}}
 
     def gearplan_start(self, refresh=False):
         """Plan in the background. Returns False if no inventory export is loaded."""

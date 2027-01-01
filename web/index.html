@@ -326,7 +326,7 @@ a{color:var(--blue)}
 <section class="tab" id="tab-character">
   <div class="toolbar">
     <button class="btn" data-cv="inventory">Inventory</button><button class="btn" data-cv="achievements">Achievements</button>
-    <button class="btn" data-cv="factions">Factions</button><button class="btn" data-cv="spellbook">Spellbook</button><button class="btn" data-cv="currency">Currencies</button>
+    <button class="btn" data-cv="factions">Factions</button><button class="btn" data-cv="spellbook">Spellbook</button><button class="btn" data-cv="currency">Currencies</button><button class="btn" data-cv="gear" title="Best gear and exaltations for your trio, from what you own">Gear planner</button>
     <input type="text" id="cv-q" placeholder="Search…" style="width:240px">
     <span id="cv-filters"></span>
     <span id="cv-src" class="muted" style="margin-left:auto"></span>
@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.32.0";
+const UI_VERSION = "1.33.0-beta.1";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -1827,6 +1827,12 @@ $("#ef-file").onchange = async () => {
 /* ---------------- CHARACTER (from the files) ---------------- */
 let cvKind = store("cview") || "inventory", cvCache = {}, cvFilter = {};
 async function refreshCharacter(force) {
+  if (cvKind === "gear") {
+    document.querySelectorAll("[data-cv]").forEach(b => b.classList.toggle("primary", b.dataset.cv === cvKind));
+    $("#cv-src").innerHTML = "";
+    if (!force && gpData && !gpBusy()) return;   // nothing changes on its own once a plan is done
+    await refreshGear(); return;
+  }
   if (cvKind === "currency") {
     // don't redraw under someone typing counts in (unsaved boxes would be wiped)
     if (!force && (Object.keys(curDraft).length || document.activeElement?.dataset?.cur !== undefined)) return;
@@ -1849,6 +1855,7 @@ function renderCharacter() {
   requestAnimationFrame(() => fitHeight($("#cv-body"), 40));
   const c = cvCache[cvKind], data = c && c.data, q = $("#cv-q").value.trim().toLowerCase();
   if (cvKind === "currency") { cvFilters(""); renderCurrency(data || {rows: []}, q); return; }
+  if (cvKind === "gear") { cvFilters(""); renderGear(); return; }
   const f = efInfo && efInfo.files[cvKind];
   if (!data) { cvFilters(""); $("#cv-body").innerHTML = `<div class="empty">No ${esc((f && f.label || cvKind).toLowerCase())} file yet.<br><br>In game, type <span class="mono">${esc(f ? f.command : "")}</span>, or load one on the Settings tab.</div>`; return; }
   const has = t => !q || t.toLowerCase().includes(q);
@@ -1929,9 +1936,170 @@ function renderCurrency(d, q) {
     refreshCharacter(true);
   };
 }
-document.querySelectorAll("[data-cv]").forEach(b => b.onclick = () => { cvKind = b.dataset.cv; store("cview", cvKind); $("#cv-q").value = ""; refreshCharacter(); });
+document.querySelectorAll("[data-cv]").forEach(b => b.onclick = () => { cvKind = b.dataset.cv; store("cview", cvKind); $("#cv-q").value = ""; $("#cv-q").style.display = ""; refreshCharacter(true); });
 $("#cv-q").oninput = renderCharacter;
 $("#cv-filters").addEventListener("change", renderCharacter);
+
+/* ---------------- GEAR PLANNER (Character tab) ---------------- */
+let gpData = null, gpPoll = null, gpDraft = {weights: {}, minimums: {}};
+const GP_STATS = ["HP", "MP", "END", "AC", "STR", "STA", "AGI", "DEX", "WIS", "INT", "CHA", "ATK", "HASTE", "ACCURACY",
+  "HP_REGEN", "MANA_REGEN", "END_REGEN", "SV_MAGIC", "SV_FIRE", "SV_COLD", "SV_POISON", "SV_DISEASE", "SV_VOID"];
+const GP_KIND = {focus: "Focus", click: "Click", worn: "Worn", proc: "Proc", amp: "Amplification", orn: "Ornament"};
+const gpBusy = () => gpData && ["looking", "planning", "upgrades"].includes((gpData.job || {}).state);
+const gpLabel = k => (gpData && gpData.result && gpData.result.weight_labels || {})[k] || k;
+let gpAutoRan = false;
+async function refreshGear() {
+  try { gpData = await api("/api/gearplan"); } catch (e) { if (e instanceof NetError) throw e; gpData = {error: e.message}; }
+  const inv = gpData.files && gpData.files.inventory;
+  // first visit, or a newer inventory export than the one the plan used: plan straight away
+  if (inv && inv.mtime && gpData.job && ["idle", "done"].includes(gpData.job.state) &&
+      ((!gpData.result && !gpAutoRan) || (gpData.result && gpData.planned_from && inv.mtime > gpData.planned_from + 1))) {
+    gpAutoRan = true; await gpRun(false); return;
+  }
+  renderGear();
+  clearTimeout(gpPoll);
+  if (gpBusy()) gpPoll = setTimeout(() => { if (cvKind === "gear" && tab === "character") refreshGear(); }, 1000);
+}
+function gpSettingsFromPage() {
+  const s = Object.assign({}, gpData.settings || {});
+  s.trio = [...document.querySelectorAll("[data-gp-trio]")].map(x => x.value).filter(Boolean);
+  s.stance = ($("#gp-stance") || {}).value || "";
+  s.invocation = ($("#gp-inv") || {}).value || "";
+  const lv = (($("#gp-level") || {}).value || "").trim(); s.level = lv ? +lv : null;
+  s.any_slot_all = !!($("#gp-any") || {}).checked;
+  s.keep = [...document.querySelectorAll("[data-gp-keep]:checked")].map(x => x.dataset.gpKeep);
+  s.weights = {}; s.minimums = {};
+  document.querySelectorAll("[data-gp-w]").forEach(i => { if (i.value.trim() !== "") s.weights[i.dataset.gpW] = +i.value; });
+  document.querySelectorAll("[data-gp-min]").forEach(i => { if (i.value.trim() !== "" && +i.value) s.minimums[i.dataset.gpMin] = +i.value; });
+  return s;
+}
+async function gpRun(refresh) {
+  try { await api("/api/gearplan", {settings: gpSettingsFromPage(), refresh: !!refresh}); gpDraft = {weights: {}, minimums: {}}; }
+  catch (e) { flash("#gp-msg", `<span class="bad">${esc(e.message)}</span>`); return; }
+  refreshGear();
+}
+function gpFiles(files) {
+  const rows = ["inventory", "spellbook"].map(k => files[k]).filter(f => f && f.stale);
+  if (!rows.length) return "";
+  return `<div class="card" style="border-color:var(--warn,orange)"><b>Your exports may be out of date</b>
+    <div class="muted" style="margin:4px 0 8px">The plan uses what these files say. Type the command in game (paste it into the chat box), then press <b>Plan</b> again.</div>
+    <table>${rows.map(f => `<tr><td class="l"><b>${esc(f.label)}</b></td><td class="l">${f.reasons.map(esc).join(" ")}${f.mtime ? ` <span class="muted">(saved ${dt(f.mtime)})</span>` : ""}</td>
+      <td class="l"><span class="mono">${esc(f.command)}</span></td><td><button class="btn" data-gp-copy="${esc(f.command)}">Copy</button></td></tr>`).join("")}</table></div>`;
+}
+function gpItem(v, opts = {}) {
+  if (!v) return `<span class="muted">empty</span>`;
+  const subs = (v.subs || []).filter(x => x.kind !== "orn").map(x => `${GP_KIND[x.kind] || x.kind}: ${x.donor}`);
+  const effs = (v.effects || []).map(e => `${GP_KIND[e.type] || e.type}: ${e.name}`);
+  const tip = [...(effs.length ? effs : subs), v.classes && v.classes.length && v.classes.length < 16 ? "Classes: " + v.classes.join(" ") : ""].filter(Boolean).join("\n");
+  return `<span title="${esc(tip)}">${itemLink(v.base)}${v.tier ? ` <span class="muted">+${v.tier}</span>` : ""}</span>` +
+    (opts.where && v.where !== "Worn" ? ` <span class="pill">${esc(v.where)}</span>` : "") +
+    (!v.card ? ` <span class="pill" title="The wiki has no item card for this, so it can't be scored. It stays where it is.">no wiki card</span>`
+      : !v.usable ? ` <span class="pill bad" title="None of the trio you picked can use this">not for this trio</span>` : "");
+}
+function renderGear() {
+  const el = $("#cv-body"), d = gpData;
+  cvFilters(""); $("#cv-q").style.display = "none";
+  if (!d) { el.innerHTML = `<div class="empty">Loading…</div>`; return; }
+  if (d.error) { el.innerHTML = `<div class="empty bad">${esc(d.error)}</div>`; return; }
+  const r = d.result, st = d.settings || {}, job = d.job || {};
+  const inv = d.files.inventory || {};
+  const trio = (r && r.trio) || st.trio || [];
+  const clsOpts = sel => `<option value="">—</option>` + Object.entries(d.classes).map(([c, n]) => `<option value="${c}"${c === sel ? " selected" : ""}>${esc(n)}</option>`).join("");
+  let h = gpFiles(d.files);
+  if (!inv.mtime) {
+    el.innerHTML = h + `<div class="empty">No inventory export yet.<br><br>In game, type <span class="mono">/outputfile inventory</span> (and <span class="mono">/outputfile spellbook</span>), then come back here.</div>`;
+    return;
+  }
+  const guess = r && r.trio_guess && !(st.trio || []).length ? ` <span class="muted">Guessed from your worn gear (${r.trio_guess.map(c => d.classes[c]).join(", ")}): the game's export doesn't say which trio is active.</span>` : "";
+  h += `<div class="card"><div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:0">
+      <b>Trio</b> ${[0, 1, 2].map(i => `<select data-gp-trio="${i}">${clsOpts(trio[i])}</select>`).join("")}
+      <b style="margin-left:10px">Stance</b> <select id="gp-stance"><option value="">None</option>${(r ? r.stances : []).map(x => `<option${x.name === (r.stance) ? " selected" : ""} title="${esc(x.desc)}">${esc(x.name)}</option>`).join("")}</select>
+      <b>Invocation</b> <select id="gp-inv"><option value="">None</option>${(r ? r.invocations : []).map(x => `<option${x.name === (r.invocation) ? " selected" : ""} title="${esc(x.desc)}">${esc(x.name)}</option>`).join("")}</select>
+      <b>Level</b> <input id="gp-level" type="number" min="1" max="70" style="width:60px" value="${esc(st.level || "")}" placeholder="${esc(d.level || "")}" title="Leave empty to use the level from your log">
+      <label title="Off: the two Any Slot positions take items that fit Primary or Secondary (what EverQuest Legends exports show there). On: any item."><input type="checkbox" id="gp-any"${st.any_slot_all ? " checked" : ""}> Any Slot takes anything</label>
+      <button class="btn primary" id="gp-run">Plan</button>
+      <button class="btn" id="gp-refresh" title="Look every item up on the wiki again (slower)">Re-read wiki cards</button>
+      <span id="gp-msg"></span></div>
+    <div style="margin-top:6px">${guess}</div>
+    ${job.state === "looking" ? `<div class="muted" style="margin-top:6px">Looking up ${esc(job.phase || "items")} on the EverQuest Legends Wiki… ${job.total ? `${job.done} of ${job.total}` : ""} <span class="muted">(only the first time: cards are kept for a week)</span></div>`
+      : job.state === "planning" ? `<div class="muted" style="margin-top:6px">Planning…</div>`
+      : job.state === "error" ? `<div class="bad" style="margin-top:6px">${esc(job.error)}</div>` : ""}
+    ${r && r.stance && r.stances.find(x => x.name === r.stance) ? `<div class="muted" style="margin-top:4px">${esc(r.stance)}: ${esc(r.stances.find(x => x.name === r.stance).desc)}</div>` : ""}
+    ${r && r.invocation && r.invocations.find(x => x.name === r.invocation) ? `<div class="muted">${esc(r.invocation)}: ${esc(r.invocations.find(x => x.name === r.invocation).desc)}</div>` : ""}
+  </div>`;
+  if (!r) { el.innerHTML = h + (job.state === "idle" ? `<div class="empty">Pick your trio and press <b>Plan</b>.</div>` : ""); gpBind(); return; }
+  const gain = r.plan.score - r.current.score, pctG = r.current.score > 0 ? gain / r.current.score * 100 : 0;
+  const prof = r.profile, pc = prof.counts || {};
+  h += `<div class="card"><div style="display:flex;gap:24px;flex-wrap:wrap;align-items:baseline">
+      <div><div class="muted">Score now</div><div style="font-size:22px">${int(r.current.score)}</div></div>
+      <div><div class="muted">With this plan</div><div style="font-size:22px" class="${gain > 0 ? "good" : ""}">${int(r.plan.score)} ${gain > 0.5 ? `<span style="font-size:14px">(+${int(gain)}, +${pctG.toFixed(1)}%)</span>` : ""}</div></div>
+      <div class="muted" style="flex:1;min-width:260px">Spells counted: ${prof.count ? `${prof.count} from your ${prof.source === "spellbook" ? "spellbook export" : "trio's spell lists up to level " + esc(r.level || "?")}` : "none"}${prof.count ? ` (${pc.nuke || 0} direct damage, ${pc.dot || 0} DoTs, ${pc.heal || 0} heals, ${pc.buff || 0} buffs, ${pc.pet || 0} pets, ${pc.debuff || 0} other detrimental).` : d.has_spells ? "." : "; download the spell list on the Spells tab so foci are weighed by what you cast."}
+        The score is points, with 1 HP = 1 point: compare plans with it, not other players.</div></div>
+    ${Object.keys(r.plan.short || {}).length ? `<div class="bad" style="margin-top:8px">Can't reach these minimums with what you own: ${Object.entries(r.plan.short).map(([k, v]) => `${esc(gpLabel(k))} (${int(v)} short)`).join(", ")}</div>` : ""}
+    ${r.notes.length ? `<div class="muted" style="margin-top:8px">${r.notes.map(esc).join("<br>")}</div>` : ""}</div>`;
+  // gear table
+  const changed = r.positions.filter(p => p.changed).length;
+  h += `<div class="card"><h3 style="margin:0 0 8px">Gear <span class="muted" style="text-transform:none">${changed ? `${changed} change${changed === 1 ? "" : "s"}` : "what you wear is already the best of what you own"}</span></h3>
+    <table><tr><th class="l">Slot</th><th class="l">Now</th><th class="l">Plan</th><th class="l">Why</th><th title="Keep what's in this slot now: the plan won't change it">Keep</th></tr>` +
+    r.positions.map(p => `<tr${p.changed ? ' style="background:var(--panel2)"' : ""}><td class="l">${esc(p.label)}</td>
+      <td class="l">${gpItem(p.current)}</td><td class="l">${p.changed ? gpItem(p.plan, {where: true}) : `<span class="muted">same</span>`}</td>
+      <td class="l muted">${p.changed ? p.diff.map(x => `<span class="${x.delta > 0 ? "good" : "bad"}">${x.delta > 0 ? "+" : ""}${num(x.delta)} ${esc(gpLabel(x.stat))}</span>`).join(", ") : ""}</td>
+      <td><input type="checkbox" data-gp-keep="${esc(p.pos)}"${(r.keep || []).includes(p.pos) ? " checked" : ""}></td></tr>`).join("") + `</table></div>`;
+  // exaltations
+  h += `<div class="card"><h3 style="margin:0 0 8px">Exaltations <span class="muted" style="text-transform:none">from your collection (${r.library} on your key ring)</span></h3>` +
+    (r.moves.length ? `<ol style="margin:0;padding-left:22px">${r.moves.map(m => `<li style="margin:3px 0">Put <b>${itemLink(m.donor)}</b>'s ${esc(GP_KIND[m.kind])} <i>${esc(m.effect)}</i> on <b>${esc(m.item)}</b> (${esc(m.slot)})${m.replaces ? `, replacing ${esc(m.replaces)}` : ""}
+        <span class="good">+${num(m.gain)}</span>${m.classes_after && m.classes_after.length < 16 ? ` <span class="muted">· usable by ${esc(m.classes_after.join(" "))} afterwards</span>` : ""}</li>`).join("")}</ol>`
+      : `<div class="muted">No exaltation in your collection beats what the planned gear already has.</div>`) +
+    `<div class="muted" style="margin-top:6px">Slots open with item level: Focus at +1, Click +2, Worn +3, Proc +4, Amplification +11. An exaltation leaves the item usable only by the classes both items share. Each collection entry is used once here.</div></div>`;
+  // level ups, in order
+  const lv = r.levelups.filter(x => x.gain > 0.5);
+  h += `<div class="card"><h3 style="margin:0 0 8px">What to level up next</h3>` + (lv.length ? `<table><tr><th>#</th><th class="l">Item</th><th>Level</th><th>Gain</th><th title="Merges needed for the next level: each level takes twice as many as the one before">Copies</th><th>Spare copies</th><th class="l">Opens</th></tr>` +
+    lv.map((x, i) => `<tr><td>${i + 1}</td><td class="l">${itemLink(x.item.replace(/ \+\d+$/, ""))} <span class="muted">${esc(x.slot)}</span></td><td>+${x.from} → +${x.to}</td>
+      <td class="good">+${num(x.gain)}${x.unlock_gain ? ` <span class="muted" title="From an exaltation slot this level opens">(${num(x.unlock_gain)} exaltation)</span>` : ""}</td>
+      <td>${x.copies}</td><td class="${x.spares >= x.copies ? "good" : "muted"}">${x.spares}${x.spares >= x.copies ? " · ready" : ""}</td>
+      <td class="l muted">${x.opens.map(o => GP_KIND[o] + " slot").join(", ")}</td></tr>`).join("") + `</table>
+      <div class="muted" style="margin-top:6px">Ordered by gain per copy, with the ones you can do now (enough spare copies in your bags or bank) first.</div>`
+    : `<div class="muted">Nothing in the plan gains from another level.</div>`) + `</div>`;
+  // upgrades to chase
+  h += `<div class="card"><h3 style="margin:0 0 8px">Upgrades to chase <span class="muted" style="text-transform:none">items that dropped in your log that you don't own</span></h3>` +
+    (r.upgrades_state !== "done" ? `<div class="muted">${job.state === "upgrades" ? `Looking these up on the wiki… ${job.done} of ${job.total}` : "Waiting…"}</div>`
+      : r.upgrades.length ? `<table><tr><th class="l">Item</th><th class="l">Slot</th><th>Gain at +0</th><th class="l">Replaces</th><th class="l">Drops from</th><th class="l">You saw it drop from</th></tr>` +
+        r.upgrades.map(u => `<tr><td class="l">${itemLink(u.item)}</td><td class="l">${esc(u.slot)}</td><td class="good">+${num(u.gain)}</td><td class="l muted">${esc(u.replaces || "empty slot")}${u.replaces_nocard ? ` <span class="pill" title="The wiki has no card for what you wear there, so the gain counts it as nothing">no wiki card</span>` : ""}</td>
+          <td class="l">${(u.drops || []).slice(0, 3).map(z => `${esc(z.zone)}${z.mobs && z.mobs.length ? `: <span class="muted">${esc(z.mobs.slice(0, 3).join(", "))}</span>` : ""}`).join("<br>") || `<span class="muted">not on the wiki yet</span>`}</td>
+          <td class="l muted">${esc((u.seen || []).join(", "))}</td></tr>`).join("") + `</table>`
+      : `<div class="muted">Nothing that dropped in this log would improve the plan.</div>`) + `</div>`;
+  // stats with minimums, and weights
+  h += `<div class="card"><h3 style="margin:0 0 8px">Stats from gear <span class="muted" style="text-transform:none">set a minimum and the plan keeps to it where it can</span></h3>
+    <table><tr><th class="l">Stat</th><th>Now</th><th>Plan</th><th>Minimum</th><th>Weight <span class="muted">(auto)</span></th><th class="l">Weight yours</th><th class="l muted">Adjusted by</th></tr>` +
+    GP_STATS.map(k => { const now = r.current.totals[k] || 0, pl = r.plan.totals[k] || 0, mn = gpDraft.minimums[k] ?? (r.minimums[k] ?? ""), wv = gpDraft.weights[k] ?? ((st.weights || {})[k] ?? "");
+      return `<tr><td class="l">${esc(gpLabel(k))}</td><td>${num(now)}</td><td class="${pl > now ? "good" : pl < now ? "bad" : ""}">${num(pl)}</td>
+        <td><input type="number" style="width:70px" data-gp-min="${k}" value="${esc(mn)}"></td><td class="muted">${r.auto_weights[k]}</td>
+        <td class="l"><input type="number" step="0.1" style="width:70px" data-gp-w="${k}" value="${esc(wv)}" placeholder="auto"></td><td class="l muted">${esc((r.why[k] || []).join(", "))}</td></tr>`; }).join("") +
+    r.weight_keys.filter(k => !GP_STATS.includes(k)).map(k => { const wv = gpDraft.weights[k] ?? ((st.weights || {})[k] ?? "");
+      return `<tr><td class="l">${esc(gpLabel(k))}</td><td></td><td></td><td></td><td class="muted">${r.auto_weights[k]}</td>
+        <td class="l"><input type="number" step="0.1" style="width:70px" data-gp-w="${k}" value="${esc(wv)}" placeholder="auto"></td><td class="l muted">${esc((r.why[k] || []).join(", "))}</td></tr>`; }).join("") +
+    `</table><div class="toolbar" style="margin:10px 0 0"><button class="btn primary" id="gp-run2">Plan with these</button><button class="btn" id="gp-reset">Back to auto weights</button>
+      <span class="muted">Weights are points per 1 of the stat (focus and effect weights scale their value). Stats are totals from gear only, not your character sheet.</span></div></div>`;
+  h += `<div class="muted" style="margin:0 4px 10px">Item levels scale stats the way the wiki's item-level slider does (rules from the wiki's item-scaling engine via Eye of Zomm). Race and deity limits aren't checked. Ornamentations only change looks, so they aren't scored.</div>`;
+  el.innerHTML = h;
+  gpBind();
+}
+function gpBind() {
+  const el = $("#cv-body");
+  const run = () => gpRun(false);
+  ["#gp-run", "#gp-run2"].forEach(s => { const b = $(s); if (b) b.onclick = run; });
+  if ($("#gp-refresh")) $("#gp-refresh").onclick = () => gpRun(true);
+  if ($("#gp-reset")) $("#gp-reset").onclick = () => { el.querySelectorAll("[data-gp-w]").forEach(i => i.value = ""); gpDraft.weights = {}; run(); };
+  el.querySelectorAll("[data-gp-trio], #gp-stance, #gp-inv, #gp-any, [data-gp-keep]").forEach(x => x.onchange = run);
+  if ($("#gp-level")) $("#gp-level").onchange = run;
+  el.querySelectorAll("[data-gp-w]").forEach(i => i.oninput = () => { gpDraft.weights[i.dataset.gpW] = i.value; });
+  el.querySelectorAll("[data-gp-min]").forEach(i => i.oninput = () => { gpDraft.minimums[i.dataset.gpMin] = i.value; });
+  el.querySelectorAll("[data-gp-w], [data-gp-min]").forEach(i => i.onkeydown = ev => { if (ev.key === "Enter") run(); });
+  el.querySelectorAll("[data-gp-copy]").forEach(b => b.onclick = async () => {
+    const ok = await copyText(b.dataset.gpCopy);
+    b.textContent = ok ? "Copied" : "Press Ctrl+C"; setTimeout(() => b.textContent = "Copy", 2500);
+  });
+}
 
 /* ---------------- UPDATES: a newer zip in Downloads, or a newer release on GitHub ---------------- */
 let updInfo = null;

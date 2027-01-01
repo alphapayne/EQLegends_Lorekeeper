@@ -36,7 +36,7 @@ PY
 fi
 
 mkdir -p "$DEST/web" "$DEST/data" "$BIN" "$APPS"
-cp "$SRC/lorekeeper.py" "$SRC/quests.py" "$SRC/spells.py" "$SRC/eqfiles.py" "$SRC/itemwiki.py" "$DEST/"
+cp "$SRC/lorekeeper.py" "$SRC/quests.py" "$SRC/spells.py" "$SRC/eqfiles.py" "$SRC/itemwiki.py" "$SRC/gearplan.py" "$DEST/"
 cp "$SRC/web/"*.html "$DEST/web/"
 cp "$SRC/README-Linux.txt" "$DEST/" 2>/dev/null || true
 cp "$SRC/data/"*.json "$SRC/data/"*.md "$SRC/data/"*.txt "$DEST/data/"

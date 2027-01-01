@@ -12,6 +12,9 @@ It includes or uses the following, each under its own license.
 - **Plane of Sky quest data** (`data/plane_of_sky_quests.json`): from
   [eqdps](https://github.com/uija/eqdps) by uija, MIT License, Copyright (c) 2026 Jens Kirchheimer.
   The full text is in `data/LICENSE-eqdps.txt`; see also `data/CREDITS.md`.
+- **Item level scaling rules** (used by the Gear planner, in `gearplan.py`): ported to Python from the
+  EverQuest Legends Wiki's item-scaling engine as shipped in [Eye of Zomm](https://github.com/Maergoth/EQL-EOZ),
+  MIT License, Copyright (c) 2026 Maergoth. The full text is in `data/LICENSE-eql-item-scaling.txt`.
 
 ## Downloaded on your computer when you choose to use them (not included in the downloads)
 

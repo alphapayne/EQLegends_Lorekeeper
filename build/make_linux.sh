@@ -7,7 +7,7 @@ DIST="$ROOT/dist"; mkdir -p "$DIST"
 VER=$(grep -m1 -o 'VERSION = "[^"]*"' "$ROOT/lorekeeper.py" | cut -d'"' -f2)
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/lorekeeper"; mkdir -p "$APP/web" "$APP/data"
-cp "$ROOT"/{lorekeeper.py,quests.py,spells.py,eqfiles.py,itemwiki.py,install.sh,lorekeeper-update,README.md,README-Linux.txt,LICENSE,THIRD_PARTY_LICENSES.md} "$APP/"
+cp "$ROOT"/{lorekeeper.py,quests.py,spells.py,eqfiles.py,itemwiki.py,gearplan.py,install.sh,lorekeeper-update,README.md,README-Linux.txt,LICENSE,THIRD_PARTY_LICENSES.md} "$APP/"
 cp "$ROOT"/web/*.html "$APP/web/"
 cp "$ROOT"/data/* "$APP/data/"
 tar czf "$STAGE/app.tar.gz" -C "$STAGE" lorekeeper

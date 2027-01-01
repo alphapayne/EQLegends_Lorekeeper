@@ -31,13 +31,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.32.0"
+VERSION = "1.33.0-beta.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
 import spells  # noqa: E402
 import eqfiles  # noqa: E402
 import itemwiki  # noqa: E402
+import gearplan  # noqa: E402
 WEB_DIR = os.path.join(HERE, "web")
 IS_WIN = os.name == "nt"
 
@@ -983,6 +984,17 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.1", "2027-01-01", [
+        "[new] Gear planner (Character tab): the best gear and exaltations for your trio from what you own "
+        "(worn, bags, bank and your key ring's exaltation collection). Pick your trio, stance and invocation; "
+        "stats are scaled to each item's level the way the wiki's item-level slider does, and weighed for your "
+        "trio's roles and the spells you cast. It lists what to wear in each slot, which exaltations to put on "
+        "which items, what to level up next (with the copies it takes and the spares you have), and upgrades to "
+        "chase from items that dropped in your log, with where they drop. Set minimums for any stat, nudge any "
+        "weight, or keep a slot as it is.",
+        "[new] The Gear planner warns when your inventory or spellbook export is missing or out of date, with "
+        "the command to type in game and a Copy button, and plans again when a newer inventory export appears.",
+    ]),
     ("1.32.0", "2027-01-01", [
         "[new] Exclude Killing Blows: EverQuest Legends cuts the hit that kills a mob to the HP it had left, so "
         "killing blows read low and pull averages down. Lorekeeper now spots them (the last hit on a mob within "
@@ -2135,6 +2147,9 @@ class Engine:
         self.spellbook = spells.SpellBook(os.path.join(DATA_DIR, "spells.json"))
         self.eqfiles = eqfiles.EQFiles(os.path.join(DATA_DIR, "eqfiles"))
         self.eqfiles_checked = 0
+        self.gearplan = gearplan.Planner(lambda n: item_wiki().lookup(n), self.spellbook.get,
+                                         lambda: self.spellbook.view()["spells"], time.sleep)
+        self.gearplan_thread = None
         self.reset_session()
 
     def _new_login(self, ts, live):
@@ -2586,6 +2601,111 @@ class Engine:
         print(f"[reader] restarting at byte {t.pos} ({self.reader_error})", file=sys.stderr)
         self.tailer = Tailer(self, self.log_path, "none", resume_at=t.pos)
         self.tailer.start()
+
+    # ---- gear planner ----------------------------------------------------------------------------------
+    def _gear_key(self):
+        return f"{self.char}_{self.server}" if self.char else "default"
+
+    def gear_settings(self):
+        return dict(gearplan.DEFAULTS, **((self.cfg.get("gear_plans") or {}).get(self._gear_key()) or {}))
+
+    def save_gear_settings(self, settings):
+        keep = {k: settings[k] for k in gearplan.DEFAULTS if k in settings}
+        keep["trio"] = [c for c in keep.get("trio") or [] if c in gearplan.CLASSES][:3]
+        keep["weights"] = {k: float(v) for k, v in (keep.get("weights") or {}).items()
+                           if k in gearplan.WEIGHT_KEYS and v not in (None, "")}
+        keep["minimums"] = {k: float(v) for k, v in (keep.get("minimums") or {}).items()
+                            if k in gearplan.WEIGHT_KEYS and v not in (None, "", 0)}
+        lv = keep.get("level")
+        keep["level"] = int(lv) if str(lv or "").strip().isdigit() else None
+        plans = self.cfg.setdefault("gear_plans", {})
+        plans[self._gear_key()] = dict(self.gear_settings(), **keep)
+        self._save_cfg()
+
+    def _seen_loot(self):
+        """Single items looted in this log (by anyone), newest first: candidates for the upgrades list."""
+        if not self.db_path or not os.path.exists(self.db_path):
+            return {}
+        con = open_db(self.db_path)
+        try:
+            out = {}
+            for item, sources, zones, last in con.execute(
+                    "SELECT item, GROUP_CONCAT(DISTINCT source), GROUP_CONCAT(DISTINCT zone), MAX(ts) FROM loot "
+                    "GROUP BY item HAVING MAX(qty) <= 1 ORDER BY MAX(ts) DESC LIMIT 300"):
+                out[eqfiles.base_item(item)] = {
+                    "seen": [x for x in (sources or "").split(",") if x][:4],
+                    "zones": [x for x in (zones or "").split(",") if x][:3], "last": last}
+            return out
+        finally:
+            con.close()
+
+    def gear_files(self):
+        """How fresh the inventory and spellbook exports are, and why they may be out of date."""
+        summ = self.eqfiles.summary()
+        now = time.time()
+        out = {}
+        for kind in ("inventory", "spellbook"):
+            f = summ.get(kind) or {}
+            mt = f.get("mtime")
+            info = {"label": f.get("label"), "command": f.get("command"), "path": f.get("path"), "mtime": mt,
+                    "reasons": []}
+            if not mt:
+                info["reasons"].append("No export found yet.")
+            else:
+                age = now - mt
+                days = age / 86400
+                if kind == "inventory" and age > 86400:
+                    info["reasons"].append(f"Saved {days:.0f} day{'s' if days >= 1.5 else ''} ago.")
+                if kind == "spellbook" and days > 14:
+                    info["reasons"].append(f"Saved {days:.0f} days ago.")
+                if kind == "inventory" and self.db_path and os.path.exists(self.db_path):
+                    con = open_db(self.db_path)
+                    try:
+                        n = con.execute("SELECT COUNT(*) FROM loot WHERE ts > ? AND (looter = 'You' OR lower(looter) = ?)",
+                                        (int(mt), (self.char or "").lower())).fetchone()[0]
+                    finally:
+                        con.close()
+                    if n:
+                        info["reasons"].append(f"You've looted {n} item{'s' if n != 1 else ''} since it was saved.")
+                ups = [lv for ts, lv in getattr(self, "level_events", []) if ts and ts > mt]
+                if ups:
+                    info["reasons"].append(f"You've reached level {max(ups)} since it was saved.")
+            info["stale"] = bool(info["reasons"])
+            out[kind] = info
+        return out
+
+    def gearplan_view(self):
+        self.refresh_eqfiles()   # a new /outputfile export is noticed here too (at most every 10 s)
+        p = self.gearplan
+        return {"job": p.job, "result": gearplan.public(p.result), "settings": self.gear_settings(),
+                "planned_from": getattr(self, "gearplan_from", None),
+                "files": self.gear_files(), "char": self.char, "level": getattr(self, "level", None),
+                "classes": gearplan.CLASSES, "has_spells": bool(self.spellbook.names())}
+
+    def gearplan_start(self, refresh=False):
+        """Plan in the background. Returns False if no inventory export is loaded."""
+        self.refresh_eqfiles(force=True)
+        inv = self.eqfiles.get("inventory")
+        if not inv:
+            return False
+        if self.gearplan_thread and self.gearplan_thread.is_alive():
+            self.gearplan_pending = "refresh" if refresh else (getattr(self, "gearplan_pending", False) or True)
+            return True
+        self.gearplan_from = (self.eqfiles.summary().get("inventory") or {}).get("mtime")
+        scribed = [x["name"] for x in (self.eqfiles.get("spellbook") or {}).get("spells", [])]
+        settings, level, seen = self.gear_settings(), getattr(self, "level", None), self._seen_loot()
+
+        def work():
+            self.gearplan.run(inv, scribed, settings, level, seen, refresh=refresh)
+            again = getattr(self, "gearplan_pending", False)
+            self.gearplan_pending = False
+            if again:   # settings changed while it ran
+                self.gearplan_thread = None
+                self.gearplan_start(refresh=again == "refresh")
+        self.gearplan.job = {"state": "looking", "done": 0, "total": None}
+        self.gearplan_thread = threading.Thread(target=work, daemon=True)
+        self.gearplan_thread.start()
+        return True
 
     def refresh_eqfiles(self, force=False):
         """Re-read /outputfile exports that are new or rewritten (checked every 10 s)."""
@@ -5698,6 +5818,8 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/eqfiles":
                 e.refresh_eqfiles(force=q.get("refresh") == "1")
                 return self._send(200, {"files": e.eqfiles.summary(), "char": e.char})
+            if p == "/api/gearplan":
+                return self._send(200, e.gearplan_view())
             if p == "/api/eqfiles/data":
                 return self._send(200, {"kind": q.get("kind"), "data": e.eqfiles.get(q.get("kind", ""))})
             if p == "/api/window":
@@ -5778,6 +5900,12 @@ class Handler(BaseHTTPRequestHandler):
                     e.eqfiles.manual.pop(body.get("kind"), None)   # back to finding it automatically
                 e.refresh_eqfiles(force=True)
                 return self._send(200, {"ok": True, "files": e.eqfiles.summary()})
+            if p == "/api/gearplan":
+                if "settings" in body:
+                    e.save_gear_settings(body["settings"] or {})
+                if not e.gearplan_start(refresh=bool(body.get("refresh"))):
+                    return self._send(400, {"error": "No inventory export yet: type /outputfile inventory in game."})
+                return self._send(200, {"ok": True})
             if p == "/api/eqfiles/upload":
                 e.eqfiles.upload(body.get("kind"), body.get("name"), body.get("text") or "")
                 e.refresh_eqfiles(force=True)

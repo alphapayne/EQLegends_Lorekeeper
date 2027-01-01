@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.3";
+const UI_VERSION = "1.33.0-beta.4";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -1968,6 +1968,10 @@ function gpSettingsFromPage() {
   const lv = (($("#gp-level") || {}).value || "").trim(); s.level = lv ? +lv : null;
   s.any_slot_all = !!($("#gp-any") || {}).checked;
   s.keep = [...document.querySelectorAll("[data-gp-keep]:checked")].map(x => x.dataset.gpKeep);
+  if ($("#gp-race")) {
+    s.race = $("#gp-race").value; s.base_cap = $("#gp-cap").value.trim() || null; s.buff_room = $("#gp-buff").value.trim() || 0;
+    s.ranks = {}; document.querySelectorAll("[data-gp-rank]").forEach(i => { if (i.value.trim() !== "") s.ranks[i.dataset.gpRank] = +i.value; });
+  }
   s.weights = {}; s.minimums = {};
   document.querySelectorAll("[data-gp-w]").forEach(i => { if (i.value.trim() !== "") s.weights[i.dataset.gpW] = +i.value; });
   document.querySelectorAll("[data-gp-min]").forEach(i => { if (i.value.trim() !== "" && +i.value) s.minimums[i.dataset.gpMin] = +i.value; });
@@ -2042,6 +2046,33 @@ function renderGear() {
         The score is points, with 1 HP = 1 point: compare plans with it, not other players.</div></div>
     ${Object.keys(r.plan.short || {}).length ? `<div class="bad" style="margin-top:8px">Can't reach these minimums with what you own: ${Object.entries(r.plan.short).map(([k, v]) => `${esc(gpLabel(k))} (${int(v)} short)`).join(", ")}</div>` : ""}
     ${r.notes.length ? `<div class="muted" style="margin-top:8px">${r.notes.map(esc).join("<br>")}</div>` : ""}</div>`;
+  // character stats and caps
+  const ch = r.character;
+  if (ch) {
+    const X = ch.expected, attrs = ["STR", "STA", "AGI", "DEX", "WIS", "INT", "CHA"];
+    const over = attrs.filter(k => X[k] && X[k].over_plan > 0);
+    h += `<div class="card"><h3 style="margin:0 0 8px">Character stats and caps <span class="muted" style="text-transform:none">expected sheet values without buffs</span></h3>
+      <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:0 0 8px">
+        <b>Race</b> <select id="gp-race"><option value="">— pick —</option>${ch.races.map(x => `<option${x === ch.race ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>
+        <b title="The seven attributes' maximum before AAs and reincarnation. The wiki says 510, but its Statistics page isn't verified for EverQuest Legends yet: check the cap your game shows and type it here.">Base cap</b>
+        <input id="gp-cap" type="number" min="1" style="width:70px" value="${esc((st.base_cap) || "")}" placeholder="${esc(ch.base_cap)}">
+        <b title="Keep this many points under each cap for buffs, so the plan doesn't stack gear stats that buffs would push past the cap">Room for buffs</b>
+        <input id="gp-buff" type="number" min="0" style="width:60px" value="${esc(st.buff_room || "")}" placeholder="0">
+        ${ch.cap ? `<span class="muted">Cap used: <b>${ch.cap}</b> for each attribute${ch.buff_room ? ` (after ${ch.buff_room} for buffs)` : ""}</span>` : ""}
+      </div>
+      <table style="margin-bottom:10px"><tr><th class="l">AA</th><th class="l">Effect</th><th>In your log</th><th>Yours</th></tr>` +
+      ch.aas.map(a => `<tr><td class="l">${esc(a.name)}</td><td class="l muted">${esc(a.desc)}</td><td>${a.log != null ? `rank ${a.log}` : `<span class="muted">not seen</span>`}</td>
+        <td><input type="number" min="0" max="${a.max}" style="width:60px" data-gp-rank="${esc(a.name)}" value="${esc(a.yours ?? "")}" placeholder="${esc(a.log ?? 0)}" title="Leave empty to use what your log shows"></td></tr>`).join("") + `</table>
+      ${ch.reincarnations.length ? `<div class="muted" style="margin-bottom:8px">Reincarnations in your log: ${ch.reincarnations.map(x => `${esc(x.name.replace(/^(Race|Class) Reincarnation: /, ""))} ${x.rank}`).join(", ")}. Ranks are read from the "You have gained the ability" / "You have improved" lines; anything from before your log starts needs typing in.</div>` : ""}
+      ${ch.has_base ? `<table><tr><th class="l">Stat</th><th title="Race + your three classes' modifiers + AAs">Base</th><th>Gear now</th><th>Gear plan</th><th>Expected now</th><th>Expected with plan</th><th>Cap</th><th class="l"></th></tr>` +
+        [...attrs, "SV_MAGIC", "SV_FIRE", "SV_COLD", "SV_POISON", "SV_DISEASE", "SV_VOID", "HP", "MP", "END", "AC"].map(k => { const x = X[k] || {};
+          return `<tr><td class="l">${esc(gpLabel(k))}</td><td class="muted">${x.base != null ? int(x.base) : ""}</td><td>${int(x.gear_now)}</td><td>${int(x.gear_plan)}</td>
+            <td>${int(x.now)}</td><td class="${x.plan > x.now ? "good" : x.plan < x.now ? "bad" : ""}"><b>${int(x.plan)}</b></td><td class="muted">${x.cap != null ? int(x.cap) : ""}</td>
+            <td class="l">${x.over_plan ? `<span class="bad">${int(x.over_plan)} over the cap (wasted)</span>` : x.cap != null && x.cap - x.plan <= 10 ? `<span class="muted">at the cap</span>` : ""}</td></tr>`; }).join("") +
+        `</table><div class="muted" style="margin-top:6px">${over.length ? "Points over the cap don't count in the plan's score. " : ""}HP, mana and endurance are from gear only (the game adds level, class and stamina on top). Resists are gear plus the AAs above.</div>`
+      : `<div class="muted">Pick your race to see expected stats. The plan then stops counting attribute points past your cap.</div>`}
+    </div>`;
+  }
   // gear table
   const changed = r.positions.filter(p => p.changed).length;
   h += `<div class="card"><h3 style="margin:0 0 8px">Gear <span class="muted" style="text-transform:none">${changed ? `${changed} change${changed === 1 ? "" : "s"}` : "what you wear is already the best of what you own"}</span></h3>
@@ -2074,9 +2105,9 @@ function renderGear() {
           <td class="l muted">${esc((u.seen || []).join(", "))}</td></tr>`).join("") + `</table>`
       : `<div class="muted">Nothing that dropped in this log would improve the plan.</div>`) + `</div>`;
   // stats with minimums, and weights
-  h += `<div class="card"><h3 style="margin:0 0 8px">Stats from gear <span class="muted" style="text-transform:none">set a minimum and the plan keeps to it where it can</span></h3>
+  h += `<div class="card"><h3 style="margin:0 0 8px">Minimums and weights <span class="muted" style="text-transform:none">set a minimum and the plan keeps to it where it can</span></h3>
     <table><tr><th class="l">Stat</th><th>Now</th><th>Plan</th><th>Minimum</th><th>Weight <span class="muted">(auto)</span></th><th class="l">Weight yours</th><th class="l muted">Adjusted by</th></tr>` +
-    GP_STATS.map(k => { const now = r.current.totals[k] || 0, pl = r.plan.totals[k] || 0, mn = gpDraft.minimums[k] ?? (r.minimums[k] ?? ""), wv = gpDraft.weights[k] ?? ((st.weights || {})[k] ?? "");
+    GP_STATS.map(k => { const ex = r.character && r.character.expected[k], now = ex ? ex.now : r.current.totals[k] || 0, pl = ex ? ex.plan : r.plan.totals[k] || 0, mn = gpDraft.minimums[k] ?? (r.minimums[k] ?? ""), wv = gpDraft.weights[k] ?? ((st.weights || {})[k] ?? "");
       return `<tr><td class="l">${esc(gpLabel(k))}</td><td>${num(now)}</td><td class="${pl > now ? "good" : pl < now ? "bad" : ""}">${num(pl)}</td>
         <td><input type="number" style="width:70px" data-gp-min="${k}" value="${esc(mn)}"></td><td class="muted">${r.auto_weights[k]}</td>
         <td class="l"><input type="number" step="0.1" style="width:70px" data-gp-w="${k}" value="${esc(wv)}" placeholder="auto"></td><td class="l muted">${esc((r.why[k] || []).join(", "))}</td></tr>`; }).join("") +
@@ -2084,7 +2115,7 @@ function renderGear() {
       return `<tr><td class="l">${esc(gpLabel(k))}</td><td></td><td></td><td></td><td class="muted">${r.auto_weights[k]}</td>
         <td class="l"><input type="number" step="0.1" style="width:70px" data-gp-w="${k}" value="${esc(wv)}" placeholder="auto"></td><td class="l muted">${esc((r.why[k] || []).join(", "))}</td></tr>`; }).join("") +
     `</table><div class="toolbar" style="margin:10px 0 0"><button class="btn primary" id="gp-run2">Plan with these</button><button class="btn" id="gp-reset">Back to auto weights</button>
-      <span class="muted">Weights are points per 1 of the stat (focus and effect weights scale their value). Stats are totals from gear only, not your character sheet.</span></div></div>`;
+      <span class="muted">Weights are points per 1 of the stat (focus and effect weights scale their value). Now and Plan are the expected values above (gear only until you pick a race); minimums compare against them.</span></div></div>`;
   h += `<div class="muted" style="margin:0 4px 10px">Item levels scale stats the way the wiki's item-level slider does (rules from the wiki's item-scaling engine via Eye of Zomm). Race and deity limits aren't checked. Ornamentations only change looks, so they aren't scored.</div>`;
   gpPaint(top, h);
 }
@@ -2094,9 +2125,21 @@ function gpPaint(top, bottom) {
   const el = $("#cv-body");
   let t = $("#gp-top"), b = $("#gp-bottom");
   if (!t || !b || t.parentNode !== el) { el.innerHTML = `<div id="gp-top"></div><div id="gp-bottom"></div>`; t = $("#gp-top"); b = $("#gp-bottom"); }
-  const busy = box => box.contains(document.activeElement) && document.activeElement !== box;
-  if (t.dataset.html !== top && !busy(t)) { t.innerHTML = top; t.dataset.html = top; }
-  if (b.dataset.html !== bottom && !busy(b)) { b.innerHTML = bottom; b.dataset.html = bottom; }
+  const paint = (box, html) => {
+    if (box.dataset.html === html) return;
+    const ae = document.activeElement, inside = ae && ae !== box && box.contains(ae);
+    if (inside && ae.tagName === "SELECT") return;   // an open drop-down would close
+    let key = null, val, a, z;
+    if (inside && ae.tagName === "INPUT") {          // keep the box you're in: focus, caret and what you've typed
+      const attr = [...ae.attributes].find(x => x.name === "id" || x.name.startsWith("data-gp-"));
+      if (attr) key = attr.name === "id" ? "#" + CSS.escape(attr.value) : `[${attr.name}="${CSS.escape(attr.value)}"]`;
+      val = ae.value; try { a = ae.selectionStart; z = ae.selectionEnd; } catch (e) {}
+    }
+    box.innerHTML = html; box.dataset.html = html;
+    const n = key && box.querySelector(key);
+    if (n) { n.value = val; n.focus(); try { if (a != null) n.setSelectionRange(a, z); } catch (e) {} }
+  };
+  paint(t, top); paint(b, bottom);
   gpBind();
 }
 function gpBind() {
@@ -2105,7 +2148,7 @@ function gpBind() {
   ["#gp-run", "#gp-run2"].forEach(s => { const b = $(s); if (b) b.onclick = run; });
   if ($("#gp-refresh")) $("#gp-refresh").onclick = () => gpRun(true);
   if ($("#gp-reset")) $("#gp-reset").onclick = () => { el.querySelectorAll("[data-gp-w]").forEach(i => i.value = ""); gpDraft.weights = {}; run(); };
-  el.querySelectorAll("[data-gp-trio], #gp-stance, #gp-inv, #gp-any, [data-gp-keep]").forEach(x => x.onchange = run);
+  el.querySelectorAll("[data-gp-trio], #gp-stance, #gp-inv, #gp-any, [data-gp-keep], #gp-race, #gp-cap, #gp-buff, [data-gp-rank]").forEach(x => x.onchange = run);
   if ($("#gp-level")) $("#gp-level").onchange = run;
   el.querySelectorAll("[data-gp-w]").forEach(i => i.oninput = () => { gpDraft.weights[i.dataset.gpW] = i.value; });
   el.querySelectorAll("[data-gp-min]").forEach(i => i.oninput = () => { gpDraft.minimums[i.dataset.gpMin] = i.value; });

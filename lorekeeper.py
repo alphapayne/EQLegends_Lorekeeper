@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.3"
+VERSION = "1.33.0-beta.4"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -984,6 +984,17 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.4", "2027-01-01", [
+        "[new] Gear planner: Character stats and caps. Pick your race to see your expected stats (base from race, "
+        "your three classes and AAs, plus gear, up to your cap), now and with the plan. Points over an attribute's "
+        "cap are marked as wasted and no longer count in the plan or the level-up order. Caps grow with Planar "
+        "Power and Human and Half Elf reincarnation: Lorekeeper reads those ranks (and Innate Eminence and Innate "
+        "Spell Resistance) from your whole log, lists the reincarnations it found, and lets you type a rank for "
+        "anything from before your log starts. Set the base cap if your game shows a different one, and keep "
+        "room under the cap for buffs.",
+        "[fix] Gear planner: after you typed in a box and moved to the next one, the numbers didn't update until "
+        "you clicked outside the boxes.",
+    ]),
     ("1.33.0-beta.3", "2027-01-01", [
         "[fix] Gear planner: the Stance and Invocation drop-downs were empty until the first plan finished "
         "(a minute or two while items are looked up on the wiki). They now list your trio's stances and "
@@ -2160,6 +2171,7 @@ class Engine:
         self.gearplan = gearplan.Planner(lambda n: item_wiki().lookup(n), self.spellbook.get,
                                          lambda: self.spellbook.view()["spells"], time.sleep)
         self.gearplan_thread = None
+        self.gearplan_aa_state = {}
         self.reset_session()
 
     def _new_login(self, ts, live):
@@ -2628,6 +2640,17 @@ class Engine:
                             if k in gearplan.WEIGHT_KEYS and v not in (None, "", 0)}
         lv = keep.get("level")
         keep["level"] = int(lv) if str(lv or "").strip().isdigit() else None
+        if "race" in keep:
+            keep["race"] = keep["race"] if keep["race"] in gearplan.RACE_BASE else ""
+        for k in ("base_cap", "buff_room"):
+            if k in keep:
+                v = str(keep[k] if keep[k] is not None else "").strip()
+                keep[k] = int(float(v)) if re.fullmatch(r"\d+(\.\d+)?", v) else (None if k == "base_cap" else 0)
+        if "ranks" in keep:
+            keep["ranks"] = {k: max(0, min(int(float(v)), gearplan.CAP_AAS[k][2]))
+                             for k, v in (keep.get("ranks") or {}).items()
+                             if k in gearplan.CAP_AAS and str(v).strip() not in ("", "None")
+                             and re.fullmatch(r"\d+(\.\d+)?", str(v).strip())}
         plans = self.cfg.setdefault("gear_plans", {})
         plans[self._gear_key()] = dict(self.gear_settings(), **keep)
         self._save_cfg()
@@ -2707,7 +2730,14 @@ class Engine:
         scribed = [x["name"] for x in (self.eqfiles.get("spellbook") or {}).get("spells", [])]
         settings, level, seen = self.gear_settings(), getattr(self, "level", None), self._seen_loot()
 
+        log_path = self.log_path
+
         def work():
+            if log_path:   # reincarnation and AA ranks, from the whole log (only new lines after the first time)
+                try:
+                    self.gearplan.aa_ranks = dict(gearplan.scan_aa_ranks(log_path, self.gearplan_aa_state))
+                except OSError as exc:
+                    print(f"[gearplan] couldn't read AA ranks: {exc}", file=sys.stderr)
             self.gearplan.run(inv, scribed, settings, level, seen, refresh=refresh)
             again = getattr(self, "gearplan_pending", False)
             self.gearplan_pending = False

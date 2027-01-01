@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.32.0-beta.3"
+VERSION = "1.32.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -983,27 +983,19 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
-    ("1.32.0-beta.3", "2027-01-01", [
-        "[improved] More room between the copy buttons and the Exclude Killing Blows switch on Live, Fights and Runs.",
-    ]),
-    ("1.32.0-beta.2", "2027-01-01", [
-        "[improved] Leave out killing blows is now the Exclude Killing Blows switch (a toggle instead of a "
-        "checkbox), right above Damage done on Live, Fights and Runs (below the copy buttons), and right above "
-        "Your abilities on Session.",
-        "[improved] Session: Your DPS per encounter and Cumulative XP % come after the Loot section.",
-        "[improved] Runs: the copy buttons are only above Damage done (no second set at the top).",
+    ("1.32.0", "2027-01-01", [
+        "[new] Exclude Killing Blows: EverQuest Legends cuts the hit that kills a mob to the HP it had left, so "
+        "killing blows read low and pull averages down. Lorekeeper now spots them (the last hit on a mob within "
+        "2 seconds of its death), and with the Exclude Killing Blows switch on, every damage number skips them: "
+        "totals, DPS and SDPS, each ability's average, min and max hit, crits, the DPS graphs, kills by mob, the "
+        "Fights list and copied damage reports. The switch is right above Damage done on Live, Fights and Runs, "
+        "right above Your abilities on Session, and in Settings > Options; it says how many killing blows there "
+        "were and how much damage they made up.",
         "[fix] Live: loot you took from a corpse after the next pull had started (still deciding in the loot "
         "window) didn't show, because Live had moved on to the new fight. It now shows in Live's Loot card, "
         "marked \"previous fight\", and stays with the fight it came from on the Fights tab.",
-    ]),
-    ("1.32.0-beta.1", "2026-12-30", [
-        "[new] Leave out killing blows: EverQuest Legends cuts the hit that kills a mob to the HP it had left, so "
-        "killing blows read low and pull averages down. Lorekeeper now spots them (the last hit on a mob within "
-        "2 seconds of its death), and with Leave out killing blows ticked, every damage number skips them: "
-        "totals, DPS and SDPS, each ability's average, min and max hit, crits, the DPS graphs, kills by mob, the "
-        "Fights list and copied damage reports. The switch is in the header of every fight breakdown (Live, "
-        "Fights, Runs), at the top of Session and in Settings > Options, and it says how many killing blows "
-        "there were and how much damage they made up.",
+        "[improved] Session: Your DPS per encounter and Cumulative XP % come after the Loot section.",
+        "[improved] Runs: the copy buttons are only above Damage done (no second set at the top).",
     ]),
     ("1.31.2", "2026-12-19", [
         "[fix] Some zone cards still showed an item (Frontier Mountains came up as a pair of sleeves): an item "

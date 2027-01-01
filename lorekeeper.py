@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.1"
+VERSION = "1.33.0-beta.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -984,6 +984,11 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.2", "2027-01-01", [
+        "[fix] Gear planner: the trio, stance and invocation drop-downs closed as soon as you opened them while "
+        "the planner was looking items up, because the progress line redrew the whole page every second. The "
+        "controls now stay put while you use them (and the stat and weight boxes while you type in them).",
+    ]),
     ("1.33.0-beta.1", "2027-01-01", [
         "[new] Gear planner (Character tab): the best gear and exaltations for your trio from what you own "
         "(worn, bags, bank and your key ring's exaltation collection). Pick your trio, stance and invocation; "

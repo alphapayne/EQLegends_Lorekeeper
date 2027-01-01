@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.1";
+const UI_VERSION = "1.33.0-beta.2";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -2007,7 +2007,7 @@ function renderGear() {
   const clsOpts = sel => `<option value="">—</option>` + Object.entries(d.classes).map(([c, n]) => `<option value="${c}"${c === sel ? " selected" : ""}>${esc(n)}</option>`).join("");
   let h = gpFiles(d.files);
   if (!inv.mtime) {
-    el.innerHTML = h + `<div class="empty">No inventory export yet.<br><br>In game, type <span class="mono">/outputfile inventory</span> (and <span class="mono">/outputfile spellbook</span>), then come back here.</div>`;
+    el.innerHTML = ""; el.innerHTML = h + `<div class="empty">No inventory export yet.<br><br>In game, type <span class="mono">/outputfile inventory</span> (and <span class="mono">/outputfile spellbook</span>), then come back here.</div>`;
     return;
   }
   const guess = r && r.trio_guess && !(st.trio || []).length ? ` <span class="muted">Guessed from your worn gear (${r.trio_guess.map(c => d.classes[c]).join(", ")}): the game's export doesn't say which trio is active.</span>` : "";
@@ -2021,13 +2021,14 @@ function renderGear() {
       <button class="btn" id="gp-refresh" title="Look every item up on the wiki again (slower)">Re-read wiki cards</button>
       <span id="gp-msg"></span></div>
     <div style="margin-top:6px">${guess}</div>
-    ${job.state === "looking" ? `<div class="muted" style="margin-top:6px">Looking up ${esc(job.phase || "items")} on the EverQuest Legends Wiki… ${job.total ? `${job.done} of ${job.total}` : ""} <span class="muted">(only the first time: cards are kept for a week)</span></div>`
-      : job.state === "planning" ? `<div class="muted" style="margin-top:6px">Planning…</div>`
-      : job.state === "error" ? `<div class="bad" style="margin-top:6px">${esc(job.error)}</div>` : ""}
     ${r && r.stance && r.stances.find(x => x.name === r.stance) ? `<div class="muted" style="margin-top:4px">${esc(r.stance)}: ${esc(r.stances.find(x => x.name === r.stance).desc)}</div>` : ""}
     ${r && r.invocation && r.invocations.find(x => x.name === r.invocation) ? `<div class="muted">${esc(r.invocation)}: ${esc(r.invocations.find(x => x.name === r.invocation).desc)}</div>` : ""}
   </div>`;
-  if (!r) { el.innerHTML = h + (job.state === "idle" ? `<div class="empty">Pick your trio and press <b>Plan</b>.</div>` : ""); gpBind(); return; }
+  const top = h;
+  h = ["looking", "planning", "error"].includes(job.state) ? `<div class="card" style="padding:8px 14px">${job.state === "looking" ? `<div class="muted" style="margin-top:6px">Looking up ${esc(job.phase || "items")} on the EverQuest Legends Wiki… ${job.total ? `${job.done} of ${job.total}` : ""} <span class="muted">(only the first time: cards are kept for a week)</span></div>`
+      : job.state === "planning" ? `<div class="muted" style="margin-top:6px">Planning…</div>`
+      : job.state === "error" ? `<div class="bad" style="margin-top:6px">${esc(job.error)}</div>` : ""}</div>` : "";
+  if (!r) { gpPaint(top, h + (job.state === "idle" ? `<div class="empty">Pick your trio and press <b>Plan</b>.</div>` : "")); return; }
   const gain = r.plan.score - r.current.score, pctG = r.current.score > 0 ? gain / r.current.score * 100 : 0;
   const prof = r.profile, pc = prof.counts || {};
   h += `<div class="card"><div style="display:flex;gap:24px;flex-wrap:wrap;align-items:baseline">
@@ -2081,7 +2082,17 @@ function renderGear() {
     `</table><div class="toolbar" style="margin:10px 0 0"><button class="btn primary" id="gp-run2">Plan with these</button><button class="btn" id="gp-reset">Back to auto weights</button>
       <span class="muted">Weights are points per 1 of the stat (focus and effect weights scale their value). Stats are totals from gear only, not your character sheet.</span></div></div>`;
   h += `<div class="muted" style="margin:0 4px 10px">Item levels scale stats the way the wiki's item-level slider does (rules from the wiki's item-scaling engine via Eye of Zomm). Race and deity limits aren't checked. Ornamentations only change looks, so they aren't scored.</div>`;
-  el.innerHTML = h;
+  gpPaint(top, h);
+}
+// Redraw the two halves separately: the trio/stance controls only when they change and nobody is using them
+// (redrawing an open drop-down closes it), the results unless you're typing in one of their boxes.
+function gpPaint(top, bottom) {
+  const el = $("#cv-body");
+  let t = $("#gp-top"), b = $("#gp-bottom");
+  if (!t || !b || t.parentNode !== el) { el.innerHTML = `<div id="gp-top"></div><div id="gp-bottom"></div>`; t = $("#gp-top"); b = $("#gp-bottom"); }
+  const busy = box => box.contains(document.activeElement) && document.activeElement !== box;
+  if (t.dataset.html !== top && !busy(t)) { t.innerHTML = top; t.dataset.html = top; }
+  if (b.dataset.html !== bottom && !busy(b)) { b.innerHTML = bottom; b.dataset.html = bottom; }
   gpBind();
 }
 function gpBind() {

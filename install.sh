@@ -34,6 +34,8 @@ PY
   if running; then pkill -f "$LK_PAT" || true; sleep 1; fi
   if running; then pkill -9 -f "$LK_PAT" || true; fi
 fi
+# and any Piper voice still speaking from Lorekeeper's own Piper
+pkill -f "${XDG_DATA_HOME:-$HOME/.local/share}/lorekeeper/piper-venv/" 2>/dev/null || true
 
 mkdir -p "$DEST/web" "$DEST/data" "$BIN" "$APPS"
 cp "$SRC/lorekeeper.py" "$SRC/quests.py" "$SRC/spells.py" "$SRC/eqfiles.py" "$SRC/itemwiki.py" "$SRC/gearplan.py" "$SRC/wikidataset.py" "$DEST/"

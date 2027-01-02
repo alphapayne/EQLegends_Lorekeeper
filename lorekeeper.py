@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.10"
+VERSION = "1.33.0-beta.11"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -985,6 +985,13 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.11", "2027-01-01", [
+        "[fix] An older copy of Lorekeeper could keep running after an update (from another folder, another "
+        "port, or one that didn't answer), and the dashboard then connected to it instead of the new one. On "
+        "starting, Lorekeeper now stops every other Lorekeeper process it finds, and if the dashboard's port is "
+        "still taken it says so instead of quietly opening whatever holds it.",
+        "[improved] Quit stops every copy of Lorekeeper and any Piper voice it started. Updates do too.",
+    ]),
     ("1.33.0-beta.10", "2027-01-01", [
         "[fix] Gear planner: if something goes wrong showing the plan, it now says what happened (with details "
         "to send the developer) instead of leaving an empty space.",
@@ -6109,7 +6116,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if p == "/api/quit":
                 self._send(200, {"ok": True})
-                threading.Timer(0.3, lambda: os._exit(0)).start()
+
+                def bye(everything=bool(body.get("all"))):
+                    if everything:   # the Quit button: every other copy and its voices too
+                        try:
+                            stop_other_copies(include_helpers=True, wait=2.0)
+                        except Exception as exc:
+                            print(f"[quit] {exc}", file=sys.stderr)
+                    os._exit(0)
+                threading.Timer(0.3, bye).start()
                 return
             if p == "/api/trim-log":
                 if not e.log_path:
@@ -6677,6 +6692,119 @@ def stop_stray_copies(port):
     return stopped
 
 
+def notify_desktop(title, msg):
+    """A desktop notification before the dashboard is up (startup problems). Best effort."""
+    try:
+        if not IS_WIN and shutil.which("notify-send"):
+            subprocess.Popen(["notify-send", "-a", title, title, msg], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def _process_list():
+    """[(pid, [argv...])] for this user's processes, without extra tools where possible."""
+    out = []
+    if IS_WIN:
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe' OR Name='piper.exe'\" | "
+              "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                               timeout=20, **NOWIN)
+            for line in r.stdout.splitlines():
+                pid, _, cmd = line.partition("\t")
+                if pid.strip().isdigit():
+                    out.append((int(pid), shlex.split(cmd, posix=False) if cmd else []))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+        return out
+    if os.path.isdir("/proc"):
+        uid = os.getuid()
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                if os.stat(f"/proc/{d}").st_uid != uid:
+                    continue
+                with open(f"/proc/{d}/cmdline", "rb") as fh:
+                    argv = [a.decode("utf-8", "replace") for a in fh.read().split(b"\0") if a]
+            except OSError:
+                continue
+            out.append((int(d), argv))
+        return out
+    try:   # macOS and other systems without /proc
+        r = subprocess.run(["ps", "-xo", "pid=,command="], capture_output=True, text=True, timeout=10)
+        for line in r.stdout.splitlines():
+            pid, _, cmd = line.strip().partition(" ")
+            if pid.isdigit():
+                out.append((int(pid), cmd.split()))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return out
+
+
+def other_copies(include_helpers=False):
+    """Other Lorekeeper processes: any Python running lorekeeper.py (whatever folder or port it uses), and with
+    include_helpers the Piper voice processes from Lorekeeper's own Piper. Never this process, its parent, or a
+    running installer."""
+    me, parent = os.getpid(), os.getppid()
+    venv = os.path.normcase(PIPER_VENV)
+    found = []
+    for pid, argv in _process_list():
+        if pid in (me, parent) or not argv:
+            continue
+        exe = os.path.basename(argv[0].strip('"')).lower()
+        args = [a.strip('"') for a in argv[1:]]
+        if exe.startswith("python") and any(os.path.basename(a).lower() == "lorekeeper.py" for a in args) \
+                and "--trim-log" not in args:
+            found.append(pid)
+        elif include_helpers and any(os.path.normcase(a.strip('"')).startswith(venv) for a in argv[:2]):
+            found.append(pid)
+    return found
+
+
+def stop_other_copies(include_helpers=False, wait=4.0):
+    """Stop every other Lorekeeper (and with include_helpers its Piper voices): politely, then for good.
+    Returns how many were stopped."""
+    pids = other_copies(include_helpers)
+    if not pids:
+        return 0
+    if IS_WIN:
+        for pid in pids:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, **NOWIN)
+        return len(pids)
+    import signal
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    end = time.time() + wait
+    left = list(pids)
+    while left and time.time() < end:
+        time.sleep(0.2)
+        left = [p for p in left if _alive(p)]
+    for pid in left:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    return len(pids)
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:   # a process that has ended but not been collected yet counts as gone
+        with open(f"/proc/{pid}/stat") as fh:
+            return fh.read().split(")")[-1].split()[0] != "Z"
+    except OSError:
+        return True
+
+
 def clean_update_temp():
     """Windows updates unpack to %TEMP%\\lorekeeper-update-*; remove ones older than a day."""
     for d in glob.glob(os.path.join(tempfile.gettempdir(), "lorekeeper-update-*")):
@@ -6766,8 +6894,9 @@ def main():
             open_ui(url, args.app)
         return
     n = stop_stray_copies(port)
+    n += stop_other_copies(include_helpers=True)   # any other copy: another folder, port or an old version
     if n:
-        print(f"[{APP}] stopped {n} other running cop{'y' if n == 1 else 'ies'} of Lorekeeper")
+        print(f"[{APP}] stopped {n} other running Lorekeeper process{'' if n == 1 else 'es'}")
     if cfg.get("app_version") != VERSION:
         prev = cfg.get("app_version")
         if prev is None and cfg.get("log_path"):
@@ -6810,13 +6939,23 @@ def main():
     threading.Thread(target=update_watch, daemon=True).start()
 
     Handler.engine = engine
-    try:
-        httpd = AppServer(("127.0.0.1", port), Handler)
-    except OSError:
-        url = f"http://127.0.0.1:{port}/"
-        print(f"[{APP}] port {port} in use - probably already running. Opening {url}")
-        if not args.no_browser:
-            open_ui(url, args.app)
+    httpd = None
+    for attempt in range(3):
+        try:
+            httpd = AppServer(("127.0.0.1", port), Handler)
+            break
+        except OSError:
+            # another Lorekeeper may still be letting go of the port: stop it (we hold the lock, so it isn't a
+            # copy that should keep running) and try again; anything else on the port is another program
+            if stop_stray_copies(port) + stop_other_copies(include_helpers=True):
+                time.sleep(1)
+            else:
+                time.sleep(1.5)
+    if httpd is None:
+        msg = (f"Port {port} is being used by another program, so Lorekeeper can't start its dashboard. "
+               f"Close that program, or pick another port in Lorekeeper's config.json (\"port\").")
+        print(f"[{APP}] {msg}", file=sys.stderr)
+        notify_desktop(APP, msg)
         return
     url = f"http://127.0.0.1:{port}/"
     print(f"[{APP}] dashboard: {url}   overlay: {url}overlay")

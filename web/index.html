@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.9";
+const UI_VERSION = "1.33.0-beta.10";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -1949,7 +1949,11 @@ const gpBusy = () => gpData && ["looking", "planning", "upgrades"].includes((gpD
 const gpLabel = k => (gpData && gpData.result && gpData.result.weight_labels || {})[k] || k;
 let gpAutoRan = false;
 async function refreshGear() {
-  try { gpData = await api("/api/gearplan"); } catch (e) { if (e instanceof NetError) throw e; gpData = {error: e.message}; }
+  try {
+    const r = await fetch("/api/gearplan"), t = await r.text();
+    try { gpData = JSON.parse(t); } catch (e) { gpData = {error: `The planner's answer couldn't be read (HTTP ${r.status}, ${t.length} bytes): ${t.slice(0, 200)}`}; }
+    if (!r.ok && !gpData.error) gpData = {error: gpData.error || `HTTP ${r.status}`};
+  } catch (e) { throw new NetError("unreachable"); }
   const inv = gpData.files && gpData.files.inventory;
   // first visit, or a newer inventory export than the one the plan used: plan straight away
   if (inv && inv.mtime && gpData.job && ["idle", "done"].includes(gpData.job.state) &&
@@ -2013,10 +2017,22 @@ function gpItem(v, opts = {}) {
       : !v.usable ? ` <span class="pill bad" title="None of the trio you picked can use this">not for this trio</span>` : "");
 }
 function renderGear() {
+  try { renderGearInner(); }
+  catch (e) {   // never leave an empty space: say what went wrong, so it can be reported
+    console.error(e);
+    const el = $("#cv-body");
+    el.innerHTML = `<div class="card" style="border-color:var(--bad,#c55)"><b class="bad">The Gear planner couldn't show its plan.</b>
+      <div class="muted" style="margin:6px 0">Please send this to the developer (a screenshot is fine):</div>
+      <pre class="mono" style="white-space:pre-wrap;font-size:12px;margin:0">Lorekeeper ${esc(UI_VERSION)} · job ${esc(JSON.stringify((gpData || {}).job || null))} · result ${gpData && gpData.result ? "yes" : "no"}
+${esc(String(e && e.stack || e))}</pre></div>`;
+  }
+}
+function renderGearInner() {
   const el = $("#cv-body"), d = gpData;
   cvFilters(""); $("#cv-q").style.display = "none";
   if (!d) { el.innerHTML = `<div class="empty">Loading…</div>`; return; }
   if (d.error) { el.innerHTML = `<div class="empty bad">${esc(d.error)}</div>`; return; }
+  if (!d.files || !d.job) throw new Error("The planner's answer couldn't be read: " + JSON.stringify(d).slice(0, 300));
   const r = d.result, st = d.settings || {}, job = d.job || {};
   const inv = d.files.inventory || {};
   const trio = (st.trio || []).length ? st.trio : (r && r.trio) || [];
@@ -2048,7 +2064,11 @@ function renderGear() {
   h = ["looking", "planning", "error"].includes(job.state) ? `<div class="card" style="padding:8px 14px">${job.state === "looking" ? `<div class="muted" style="margin-top:6px">${gpJobLine(job)}</div>`
       : job.state === "planning" ? `<div class="muted" style="margin-top:6px">Planning…</div>`
       : job.state === "error" ? `<div class="bad" style="margin-top:6px">${esc(job.error)}</div>` : ""}</div>` : "";
-  if (!r) { gpPaint(top, h + (job.state === "idle" ? `<div class="empty">Pick your trio and press <b>Plan</b>.</div>` : "")); return; }
+  if (!r) {
+    gpPaint(top, h + (job.state === "idle" ? `<div class="empty">Pick your trio and press <b>Plan</b>.</div>`
+      : ["done", "upgrades"].includes(job.state) ? `<div class="card"><b class="bad">The plan finished but came back empty.</b> <span class="muted">Press <b>Plan</b> to try again; if it happens again, please tell the developer (job: ${esc(JSON.stringify(job))}).</span></div>` : ""));
+    return;
+  }
   const gain = r.plan.score - r.current.score, pctG = r.current.score > 0 ? gain / r.current.score * 100 : 0;
   const prof = r.profile, pc = prof.counts || {};
   h += `<div class="card"><div style="display:flex;gap:24px;flex-wrap:wrap;align-items:baseline">

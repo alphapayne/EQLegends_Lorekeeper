@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.9"
+VERSION = "1.33.0-beta.10"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -985,6 +985,10 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.10", "2027-01-01", [
+        "[fix] Gear planner: if something goes wrong showing the plan, it now says what happened (with details "
+        "to send the developer) instead of leaving an empty space.",
+    ]),
     ("1.33.0-beta.9", "2027-01-01", [
         "[fix] Since 31 December 2026 the EverQuest Legends Wiki refuses lookups from apps that don't identify "
         "themselves, so every Gear planner lookup failed. The planner now reads item cards from the wiki's daily "
@@ -5938,7 +5942,12 @@ class Handler(BaseHTTPRequestHandler):
                 e.refresh_eqfiles(force=q.get("refresh") == "1")
                 return self._send(200, {"files": e.eqfiles.summary(), "char": e.char})
             if p == "/api/gearplan":
-                return self._send(200, e.gearplan_view())
+                try:
+                    return self._send(200, e.gearplan_view())
+                except Exception as exc:   # say what broke instead of a blank page
+                    import traceback
+                    traceback.print_exc()
+                    return self._send(500, {"error": f"The Gear planner hit a problem: {type(exc).__name__}: {exc}"})
             if p == "/api/eqfiles/data":
                 return self._send(200, {"kind": q.get("kind"), "data": e.eqfiles.get(q.get("kind", ""))})
             if p == "/api/window":

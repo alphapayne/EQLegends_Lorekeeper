@@ -1038,7 +1038,8 @@ class Planner:
         except Exception as exc:   # show it rather than spin forever
             import traceback
             traceback.print_exc()
-            self.job = {"state": "error", "error": f"{type(exc).__name__}: {exc}"}
+            tb = traceback.extract_tb(exc.__traceback__)[-1]
+            self.job = {"state": "error", "error": f"{type(exc).__name__}: {exc} (gearplan.py line {tb.lineno}, {tb.name})"}
 
     def _model(self, trio, level, weights, settings, char=None):
         return Model({k: v for k, v in self.cards.items() if v}, trio, level, weights, settings.get("minimums"),

@@ -914,15 +914,59 @@ def plan_exaltations(model, assign, library):
     return overrides, moves, base_score
 
 
-def level_ups(model, assign, overrides, items, library):
-    """Each chosen item one level higher: how much the set gains, what it costs, and what opens up."""
+# Item upgrades (eqlwiki.com/Item_Upgrade_System): an item at +n needs 2^n exp for the next tier; merging a +t copy
+# of the same item gives 2^t exp; a mote or fragment gives its card's "Item Upgrade" exp, on items below its
+# "Item Max Tier"; Void-Touched Potential raises any item one full level. Values from each currency's wiki card.
+MOTES = {   # name: (exp, works on items below this tier)
+    "Mote of Infinitesimal Potential": (1, 1), "Mote of Minor Potential": (1, 2), "Mote of Lesser Potential": (2, 3),
+    "Mote of Potential": (4, 4), "Mote of Major Potential": (5, 5), "Mote of Greater Potential": (6, 6),
+    "Mote of Superior Potential": (7, 7), "Mote of Grand Potential": (8, 8), "Mote of Ascendant Potential": (9, 9),
+    "Mote of Infinite Potential": (10, 10),
+    "Fragment of Infinitesimal Potential": (2, 1), "Fragment of Minor Potential": (3, 2),
+    "Fragment of Lesser Potential": (4, 3), "Fragment of Potential": (6, 4), "Fragment of Major Potential": (8, 5),
+    "Fragment of Greater Potential": (11, 6), "Fragment of Superior Potential": (16, 7),
+    "Fragment of Grand Potential": (22, 8), "Fragment of Ascendant Potential": (32, 9),
+    "Fragment of Infinite Potential": (45, 10),
+}
+VOID_TOUCHED = "Void-Touched Potential"
+
+
+def upgrade_cost(tier, spare_tiers, balances):
+    """What the next level of an item at +tier takes, and whether what you have covers it."""
+    need = 2 ** tier
+    spare_exp = sum(2 ** t for t in spare_tiers)
+    usable = sorted(((name, exp, int(balances.get(name.lower(), 0) or 0)) for name, (exp, top) in MOTES.items()
+                     if tier < top), key=lambda x: -x[1])
+    mote_exp = sum(exp * n for _, exp, n in usable if n > 0)
+    best = next(((name, exp) for name, exp, n in usable if n > 0), None) or (usable[0][:2] if usable else None)
+    void = int(balances.get(VOID_TOUCHED.lower(), 0) or 0)
+    out = {"exp": need, "spare_exp": spare_exp, "mote_exp": mote_exp, "void": void,
+           "ready": spare_exp + mote_exp >= need}   # Void-Touched Potential is scarce: an option, not "ready"
+    left = max(0, need - spare_exp)
+    if best and left:
+        out["motes"] = {"name": best[0], "each": best[1], "count": -(-left // best[1])}
+    return out
+
+
+def level_ups(model, assign, overrides, items, library, balances=None):
+    """Each chosen item one level higher: how much the set gains, what it costs, and what opens up. Items the
+    wiki says can't be upgraded are listed apart."""
+    balances = {k.lower(): v for k, v in (balances or {}).items()}
     base, _, _ = model.set_score(assign, overrides)
-    spares = {}
+    chosen = {it["uid"] for it in assign.values() if it is not None}
+    spares = {}   # lower-case name -> tiers of copies you own that aren't in the plan
     for it in items:
-        spares[it["base"].lower()] = spares.get(it["base"].lower(), 0) + 1
-    out = []
+        if it["uid"] not in chosen:
+            spares.setdefault(it["base"].lower(), []).append(it["tier"])
+    out, locked = [], []
     for pos, it in assign.items():
-        if it is None or it["tier"] >= MERGE_MAX_TIER:
+        if it is None:
+            continue
+        card = model.card(it["base"])
+        if card and card.get("no_upgrade"):
+            locked.append({"item": it["name"], "slot": pos[0], "why": card.get("upgrade_note") or "can't be upgraded"})
+            continue
+        if it["tier"] >= MAX_TIER:
             continue
         up = dict(it, tier=it["tier"] + 1)
         trial = dict(assign)
@@ -934,14 +978,18 @@ def level_ups(model, assign, overrides, items, library):
             _, _, s2 = plan_exaltations(model, trial, [dict(l) for l in library])
             extra = max(0.0, s2 - max(s, base))
         gain = (s - base) + extra
-        copies = 2 ** it["tier"]
-        have = spares.get(it["base"].lower(), 1) - 1
+        spare = spares.get(it["base"].lower(), [])
+        if it["tier"] >= MERGE_MAX_TIER:   # +10 to +11 only with Void-Touched Potential
+            void = int(balances.get(VOID_TOUCHED.lower(), 0) or 0)
+            cost = {"exp": None, "spare_exp": 0, "mote_exp": 0, "void": void, "ready": void > 0, "void_only": True}
+        else:
+            cost = upgrade_cost(it["tier"], spare, balances)
         out.append({"slot": pos[0], "item": it["name"], "from": it["tier"], "to": it["tier"] + 1,
                     "gain": round(gain, 1), "stat_gain": round(s - base, 1), "unlock_gain": round(extra, 1),
-                    "opens": opens, "copies": copies, "spares": have,
-                    "per_copy": round(gain / copies, 2) if copies else gain})
-    out.sort(key=lambda r: (-(r["spares"] >= r["copies"]), -r["per_copy"], -r["gain"]))
-    return out
+                    "opens": opens, "spares": len(spare), "cost": cost,
+                    "per_exp": round(gain / (cost["exp"] or 1024), 3)})
+    out.sort(key=lambda r: (not r["cost"]["ready"], -r["per_exp"], -r["gain"]))
+    return out, locked
 
 
 def upgrades(model, assign, overrides, seen):
@@ -1056,6 +1104,9 @@ def card_from_info(info):
     if not info or not info.get("found") or info.get("kind", "item") != "item" or not info.get("stats"):
         return None
     c = parse_card(info["stats"])
+    note = info.get("upgrade_note") or ""
+    c["no_upgrade"] = bool(re.search(r"cannot be upgraded|can't be upgraded|can not be upgraded", note, re.I))
+    c["upgrade_note"] = note if c["no_upgrade"] else ""
     c["url"] = info.get("url")
     c["drops"] = info.get("drops") or []
     return c
@@ -1106,7 +1157,7 @@ class Planner:
         self.cards[k] = card_from_info(info)
         return self.cards[k]
 
-    def run(self, inv, scribed, settings, level_now, seen_loot, refresh=False):
+    def run(self, inv, scribed, settings, level_now, seen_loot, refresh=False, balances=None):
         """Blocking; call from a thread. inv: parsed inventory; seen_loot: {name: {"seen": [...]}} from the logs."""
         try:
             items, library = build_inventory(inv)
@@ -1120,7 +1171,7 @@ class Planner:
                 self.job["done"] = i + 1
             failed_mine = sorted(n for n in names if n.lower() in self.failed)
             self.job = {"state": "planning"}
-            res = self.plan(items, library, scribed, settings, level_now)
+            res = self.plan(items, library, scribed, settings, level_now, balances)
             res["unanswered"] = failed_mine
             res["upgrades"], res["upgrades_state"] = [], "looking"
             self.result = res
@@ -1152,7 +1203,7 @@ class Planner:
                      settings.get("any_slot_all"), spelldb=self.spell_get, char=char,
                      effect_prefs=settings.get("effects"))
 
-    def plan(self, items, library, scribed, settings, level_now):
+    def plan(self, items, library, scribed, settings, level_now, balances=None):
         s = dict(DEFAULTS, **(settings or {}))
         cards = {k: v for k, v in self.cards.items() if v}
         level = s.get("level") or level_now
@@ -1225,7 +1276,7 @@ class Planner:
                           and self.cards[it["base"].lower()] is None})
         if missing:
             notes.append(f"{len(missing)} worn item(s) have no wiki card, so they score nothing: " + ", ".join(missing[:8]))
-        lv = level_ups(m, assign, over, items, library)
+        lv, locked = level_ups(m, assign, over, items, library, balances)
         effects = effect_table(m, items, library, assign, over, s.get("effects") or {})
         base, cap, rbonus = char
         expect = {}
@@ -1261,7 +1312,7 @@ class Planner:
                          "focus": parts.get("focus", {})},
                 "character": character, "effects": effects, "missing_must": parts.get("missing_must", []),
                 "sources": sources, "source_labels": {k: v[0] for k, v in DAMAGE_SOURCES.items()},
-                "positions": rows, "moves": moves, "levelups": lv[:20], "missing": missing, "notes": notes,
+                "positions": rows, "moves": moves, "levelups": lv[:20], "locked": locked, "missing": missing, "notes": notes,
                 "library": len(library), "any_slot_all": bool(s.get("any_slot_all")), "keep": s.get("keep") or [],
                 "_assign": assign, "_over": over, "_trio": trio, "_level": level, "_char": char}
 

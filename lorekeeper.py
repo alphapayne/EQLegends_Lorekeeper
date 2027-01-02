@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.12"
+VERSION = "1.33.0-beta.13"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -985,6 +985,17 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.13", "2027-01-01", [
+        "[fix] Item pop-ups showed \"Couldn't reach the EverQuest Legends Wiki (Forbidden)\": the wiki's refusal "
+        "came back as an HTTP error that the fallback missed. Pop-ups now show the item from the wiki's daily data "
+        "whenever the live lookup fails, with the wiki's notes about the item.",
+        "[fix] Gear planner: items that can't be upgraded (the wiki notes them, like A Failed Phylactery) aren't "
+        "suggested for leveling; they're listed apart as can't be upgraded.",
+        "[improved] Gear planner: What to level up next uses the game's item experience (eqlwiki.com/Item_Upgrade_"
+        "System): the exp each level takes, what your spare copies give, and how many of your motes or fragments "
+        "would cover it (from the Currencies tab; a mote only works below its tier), with +10 to +11 needing "
+        "Void-Touched Potential. Rows your motes and spares already cover are marked ready and listed first.",
+    ]),
     ("1.33.0-beta.12", "2027-01-01", [
         "[fix] Gear planner: exaltations were suggested onto items the game won't take them on. An exaltation "
         "has to come from an item that shares a slot with the one it goes on (every one in your inventory export "
@@ -2823,6 +2834,12 @@ class Engine:
         self.gearplan_from = (self.eqfiles.summary().get("inventory") or {}).get("mtime")
         scribed = [x["name"] for x in (self.eqfiles.get("spellbook") or {}).get("spells", [])]
         settings, level, seen = self.gear_settings(), getattr(self, "level", None), self._seen_loot()
+        balances = {}
+        if self.db_path and os.path.exists(self.db_path):   # motes and fragments, for the level-up list
+            try:
+                balances = {r["name"]: r.get("balance", 0) for r in self.quests.currency_view(self.db_path)}
+            except Exception as exc:
+                print(f"[gearplan] couldn't read currencies: {exc}", file=sys.stderr)
 
         log_path = self.log_path
 
@@ -2839,7 +2856,7 @@ class Engine:
                     self.gearplan.aa_ranks = dict(gearplan.scan_aa_ranks(log_path, self.gearplan_aa_state))
                 except OSError as exc:
                     print(f"[gearplan] couldn't read AA ranks: {exc}", file=sys.stderr)
-            self.gearplan.run(inv, scribed, settings, level, seen, refresh=refresh)
+            self.gearplan.run(inv, scribed, settings, level, seen, refresh=refresh, balances=balances)
             again = getattr(self, "gearplan_pending", False)
             self.gearplan_pending = False
             if again:   # settings changed while it ran
@@ -5918,14 +5935,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, w.tags())
             if p == "/api/item":
                 info = item_wiki().lookup(q.get("name", ""), refresh=q.get("refresh") == "1")
-                if (info.get("error") and info.get("code")) or info.get("found") is False:   # refused, or "no page" saved from a refusal
+                if info.get("error") or info.get("found") is False:   # refused (HTTP 403 too), unreachable, or a saved "no page"
                     # the wiki refused a live lookup (it needs apps to identify themselves since 31 Dec 2026):
                     # show the item from the wiki's daily data instead, without quests and recipes
                     if e.wikidata.ensure():
                         d = e.wikidata.lookup(q.get("name", ""))
                         if d.get("found"):
                             info = dict(d, quests=[], recipes=[], crafted=[], sold_by=[], value=None,
-                                        notes=["From the wiki's daily item data: the wiki now refuses live lookups "
+                                        notes=([d["wiki_notes"]] if d.get("wiki_notes") else []) +
+                                              ["From the wiki's daily item data: the wiki now refuses live lookups "
                                                "from apps that don't identify themselves, so quests, recipes and "
                                                "merchants aren't shown. Open the wiki page for those."])
                 return self._send(200, info)

@@ -10,6 +10,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import urllib.request
@@ -126,5 +127,8 @@ class Dataset:
             z = drops.setdefault(src.get("zone") or "", {"zone": src.get("zone") or "", "mobs": []})
             if src.get("name") and src["name"] not in z["mobs"]:
                 z["mobs"].append(src["name"])
+        notes = it.get("notes")
+        notes = " ".join(notes) if isinstance(notes, list) else (notes or "")
         return {"found": True, "kind": "item", "name": it.get("name"), "url": _url_title(it.get("wikiTitle") or it.get("name")),
-                "stats": lines, "drops": list(drops.values()), "cached": True, "source": "dataset"}
+                "stats": lines, "drops": list(drops.values()), "cached": True, "source": "dataset",
+                "upgrade_note": notes if re.search(r"upgrad", notes, re.I) else "", "wiki_notes": notes}

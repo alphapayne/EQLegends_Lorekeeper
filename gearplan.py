@@ -55,7 +55,7 @@ STANCES = {
     "Striker": {"classes": "BER MNK ROG WAR", "desc": "Weapon skills deal 3x, other skills 5x, +25% to hit; damage costs endurance.",
                 "mult": {"STR": 1.2, "ATK": 1.2, "END": 1.6}},
     "Weapon Affinity": {"classes": "BER BRD BST MNK PAL RNG ROG SHD WAR", "desc": "Weapon proc rate doubled, Spellblade procs included.",
-                        "mult": {"proc": 2.0}},
+                        "mult": {"proc": 2.0, "lifetap_focus": 1.5}},
 }
 INVOCATIONS = {
     "Anchored": {"classes": "CLR DRU ENC MAG NEC SHM WIZ", "desc": "Casting can't be interrupted or moved.", "mult": {}},
@@ -76,7 +76,7 @@ INVOCATIONS = {
     "Recovery": {"classes": "BRD BST PAL CLR DRU ENC MAG NEC RNG SHD SHM WIZ", "desc": "Mana regen doubled, -5% mana cost.",
                  "mult": {"MANA_REGEN": 1.6}},
     "Spellblade": {"classes": "BST PAL RNG SHD", "desc": "Your first spell gem procs on melee hits; costs endurance.",
-                   "mult": {"proc": 1.2, "END": 1.3, "weapon": 1.1}},
+                   "mult": {"proc": 1.2, "END": 1.3, "weapon": 1.1, "lifetap_focus": 1.5, "damage_focus": 1.3}},
     "Unyielding": {"classes": "BER MNK ROG WAR", "desc": "Health regen doubled; resists fear, mez and charm better.",
                    "mult": {"HP_REGEN": 2.0}},
 }
@@ -320,6 +320,7 @@ def effect_rank(name):
 
 
 FOCUS_KINDS = [   # (kind, pattern) first match wins
+    ("lifetap", r"vampir|lifetap|life tap|corruption of life"),
     ("heal", r"heal"),
     ("pet", r"\bpet|summon"),
     ("damage", r"damage|fury|burning|conflagra|destruct|anger|wrath|vengeance|potency"),
@@ -342,7 +343,7 @@ def focus_kind(name):
     return "other"
 
 
-WORN_VALUES = [(r"haste", "worn_haste", 40), (r"regenerat|regrowth", "worn_regen", 25),
+WORN_VALUES = [(r"vampir|lifetap|life tap|corruption of life", "lifetap", 100), (r"haste", "worn_haste", 40), (r"regenerat|regrowth", "worn_regen", 25),
                (r"clarity|flowing thought|mana", "worn_mana", 25), (r"see invis", "worn_vision", 6),
                (r"ultravision|infravision", "worn_vision", 4), (r"", "worn_other", 8)]
 
@@ -446,13 +447,15 @@ def spell_profile(trio, level, scribed, spelldb):
             lv = [l for c, l in (s.get("classes") or {}).items() if c.lower() in full]
             if lv and (level is None or min(lv) <= level):
                 picked.append(s)
-    counts = {"nuke": 0, "dot": 0, "heal": 0, "buff": 0, "pet": 0, "debuff": 0}
+    counts = {"nuke": 0, "dot": 0, "lifetap": 0, "heal": 0, "buff": 0, "pet": 0, "debuff": 0}
     for s in picked:
         text = (" ".join(s.get("slots") or ()) + " " + (s.get("desc") or "")).lower()
         det = not (s.get("type") or "").lower().startswith("benef")
         dur = s.get("duration_s") or 0
         if "summon" in text and "pet" in text or re.search(r"summon (?:a |an )?(?:elemental|skeleton|companion|warder|animation)", text):
             counts["pet"] += 1
+        elif det and re.search(r"lifetap|life tap|drains? .*(?:life|health)|siphon|leech|vampir|heals? (?:you|the caster)", text + " " + s.get("name", "").lower()):
+            counts["lifetap"] += 1
         elif det and re.search(r"decrease hit ?points", text):
             counts["dot" if ("per tick" in text or dur > 6) else "nuke"] += 1
         elif det:
@@ -469,20 +472,33 @@ def spell_profile(trio, level, scribed, spelldb):
 # ---- weights --------------------------------------------------------------------------------------------------
 WEIGHT_KEYS = ["HP", "MP", "END", "AC", "STR", "STA", "AGI", "DEX", "WIS", "INT", "CHA", "ATK", "HASTE",
                "ACCURACY", "HP_REGEN", "MANA_REGEN", "END_REGEN", "SV_MAGIC", "SV_FIRE", "SV_COLD", "SV_POISON",
-               "SV_DISEASE", "SV_VOID", "weapon", "range_weapon", "proc", "damage_focus", "heal_focus",
+               "SV_DISEASE", "SV_VOID", "weapon", "range_weapon", "proc", "lifetap_focus", "damage_focus", "heal_focus",
                "haste_focus", "duration_focus", "mana_focus", "pet_focus", "other_focus", "worn", "click"]
 WEIGHT_LABELS = {"MP": "Mana", "END": "Endurance", "HP_REGEN": "HP regen", "MANA_REGEN": "Mana regen",
                  "END_REGEN": "Endurance regen", "HASTE": "Haste %", "ACCURACY": "Accuracy %",
                  "SV_MAGIC": "Sv Magic", "SV_FIRE": "Sv Fire", "SV_COLD": "Sv Cold", "SV_POISON": "Sv Poison",
                  "SV_DISEASE": "Sv Disease", "SV_VOID": "Sv Void", "weapon": "Melee weapon (dmg/delay)",
                  "range_weapon": "Ranged weapon (dmg/delay)", "proc": "Weapon procs",
-                 "damage_focus": "Damage focus", "heal_focus": "Healing focus", "haste_focus": "Cast-time focus",
+                 "lifetap_focus": "Lifetap effects", "damage_focus": "Damage focus", "heal_focus": "Healing focus", "haste_focus": "Cast-time focus",
                  "duration_focus": "Duration focus", "mana_focus": "Mana focus", "pet_focus": "Pet focus",
                  "other_focus": "Other focus", "worn": "Worn effects", "click": "Click effects"}
 RESISTS = ["SV_MAGIC", "SV_FIRE", "SV_COLD", "SV_POISON", "SV_DISEASE", "SV_VOID"]
 
 
-def auto_weights(trio, stance, invocation, profile):
+DAMAGE_SOURCES = {   # what the player says their damage mostly comes from -> the weights that follow it
+    "melee": ("Melee", ["weapon", "STR", "ATK", "HASTE", "ACCURACY"]),
+    "ranged": ("Ranged", ["range_weapon", "DEX"]),
+    "nukes": ("Direct damage", ["damage_focus", "haste_focus"]),
+    "dots": ("DoTs", ["damage_focus", "duration_focus"]),
+    "lifetaps": ("Lifetaps", ["lifetap_focus"]),
+    "pets": ("Pets", ["pet_focus"]),
+    "procs": ("Procs / Spellblade", ["proc", "DEX"]),
+    "healing": ("Healing", ["heal_focus", "mana_focus"]),
+}
+SOURCE_BOOST = 2.5
+
+
+def auto_weights(trio, stance, invocation, profile, sources=()):
     t = set(trio)
     melee = bool(t & (PURE_MELEE | HYBRIDS))
     tank = bool(t & TANKS)
@@ -515,6 +531,8 @@ def auto_weights(trio, stance, invocation, profile):
     w["proc"] = 1.0 if melee else 0.2
     dmg = sh.get("nuke", 0) + sh.get("dot", 0)
     w["damage_focus"] = round(1.0 * (0.2 + dmg * 1.6), 2) if pure_caster or t & HYBRIDS else 0.0
+    # lifetaps: Necromancers and Shadow Knights have them; how many you have decides how much they matter
+    w["lifetap_focus"] = round(0.3 + sh.get("lifetap", 0) * 4, 2) if t & {"NEC", "SHD"} else 0.0
     w["heal_focus"] = round(0.2 + sh.get("heal", 0) * 2.5, 2) if t & (WIS_CASTERS | {"PAL", "RNG", "BST"}) else 0.0
     w["haste_focus"] = 1.0 if mana_user else 0.0
     w["duration_focus"] = round(0.2 + (sh.get("buff", 0) + sh.get("dot", 0)) * 1.2, 2) if mana_user else 0.0
@@ -531,13 +549,19 @@ def auto_weights(trio, stance, invocation, profile):
                 if kk in w:
                     w[kk] = w[kk] * m
                     why.setdefault(kk, []).append(f"{pick} ×{m:g}")
+    for src in sources or ():
+        label, keys = DAMAGE_SOURCES.get(src, ("", []))
+        for k in keys:
+            if k in w:   # a source you rely on counts even if the trio alone wouldn't weigh it much
+                w[k] = max(w[k], 0.5) * SOURCE_BOOST
+                why.setdefault(k, []).append(f"{label} ×{SOURCE_BOOST:g}")
     return {k: round(v, 3) for k, v in w.items()}, why
 
 
 # ---- scoring --------------------------------------------------------------------------------------------------
-FOCUS_BASE = {"damage": 100, "heal": 100, "det_haste": 60, "ben_haste": 50, "haste": 80, "det_dur": 40,
+FOCUS_BASE = {"lifetap": 100, "damage": 100, "heal": 100, "det_haste": 60, "ben_haste": 50, "haste": 80, "det_dur": 40,
               "ben_dur": 40, "mana": 70, "reagent": 10, "range": 12, "pet": 90, "other": 20}
-FOCUS_WEIGHT = {"damage": "damage_focus", "heal": "heal_focus", "det_haste": "haste_focus",
+FOCUS_WEIGHT = {"lifetap": "lifetap_focus", "damage": "damage_focus", "heal": "heal_focus", "det_haste": "haste_focus",
                 "ben_haste": "haste_focus", "haste": "haste_focus", "det_dur": "duration_focus",
                 "ben_dur": "duration_focus", "mana": "mana_focus", "pet": "pet_focus"}
 
@@ -545,8 +569,12 @@ FOCUS_WEIGHT = {"damage": "damage_focus", "heal": "heal_focus", "det_haste": "ha
 class Model:
     """Cards (by lower-case base name) plus the player's settings; scores items and whole gear sets."""
 
-    def __init__(self, cards, trio, level, weights, minimums, any_slot_all=False, spelldb=None, char=None):
+    def __init__(self, cards, trio, level, weights, minimums, any_slot_all=False, spelldb=None, char=None,
+                 effect_prefs=None):
         self.cards, self.trio, self.level = cards, set(trio), level
+        # {lower-case effect name: {"value": points or None, "must": bool}} set by the player
+        self.prefs = {k.lower(): v for k, v in (effect_prefs or {}).items()}
+        self.must = {k for k, v in self.prefs.items() if v.get("must")}
         # char: (base attributes or None, caps, AA resist bonus) from character_stats
         self.base, self.cap, self.resist_bonus = char or (None, None, {})
         self.w, self.mins = weights, {k: v for k, v in (minimums or {}).items() if v}
@@ -637,6 +665,11 @@ class Model:
         low_level = self.level is not None and eff.get("req") and eff["req"] > self.level
         if low_level and kind != "proc":
             return 0.0, None
+        pref = self.prefs.get((name or "").lower()) or {}
+        if pref.get("value") not in (None, ""):
+            if kind == "proc" and slot not in ("Primary", "Secondary", "Range"):
+                return 0.0, None
+            return float(pref["value"]) * (0.5 if low_level else 1), ("own", (name or "").lower())
         key = (kind, name, slot)
         hit = self._eff_cache.get(key)
         if hit is None:
@@ -644,7 +677,22 @@ class Model:
             self._eff_cache[key] = hit
         return (hit[0] * 0.5, hit[1]) if low_level else hit
 
+    def effect_text(self, name):
+        """What an effect does, from the spell list (its effect lines and description), or ""."""
+        sp = self.spelldb(name) if self.spelldb else None
+        if not sp:
+            return ""
+        return (" ".join(sp.get("slots") or ()) + " " + (sp.get("desc") or "")).strip()
+
     def _effect_value(self, kind, name, slot):
+        if kind in ("worn", "focus"):
+            text = self.effect_text(name).lower()
+            m = re.search(r"(\d+)\s*%", text)
+            boost = max(1.0, int(m.group(1)) / 20) if m else 1.0   # +50% counts 2.5 times an ordinary focus
+            if re.search(r"lifetap|life tap", text):
+                return FOCUS_BASE["lifetap"] * boost * self.w.get("lifetap_focus", 0), ("focus", "lifetap:" + name.lower())
+            if kind == "worn" and re.search(r"increase (?:spell )?damage|damage of .* spells? by", text):
+                return FOCUS_BASE["damage"] * boost * self.w.get("damage_focus", 0), ("focus", "dmg:" + name.lower())
         if kind == "focus":
             fk = focus_kind(name)
             wk = FOCUS_WEIGHT.get(fk, "other_focus")
@@ -653,6 +701,8 @@ class Model:
             low = name.lower()
             for rx, group, val in WORN_VALUES:
                 if re.search(rx, low):
+                    if group == "lifetap":
+                        return val * self.w.get("lifetap_focus", 0), ("worn", low)
                     return val * self.w.get("worn", 0), ("worn", low)
         if kind == "proc":
             if slot not in ("Primary", "Secondary", "Range"):
@@ -689,7 +739,7 @@ class Model:
         overrides = overrides or {}
         totals, score = {}, 0.0
         best_focus, worn_seen, click_seen = {}, set(), set()
-        names = []
+        names, have_effects = [], set()
         for pos, it in assign.items():
             if it is None:
                 continue
@@ -708,7 +758,7 @@ class Model:
                 if key[0] == "focus":
                     if val > best_focus.get(key[1], (0, None))[0]:
                         best_focus[key[1]] = (val, eff["name"])
-                elif key[0] == "worn":
+                elif key[0] in ("worn", "own"):
                     if key[1] not in worn_seen:
                         worn_seen.add(key[1])
                         score += val
@@ -721,6 +771,10 @@ class Model:
             card = self.card(it["base"])
             if card and card["lore"]:
                 names.append(it["base"].lower())
+            if self.must:
+                for eff in self.effects(it, ov):
+                    if eff["type"] != "proc" or slot in ("Primary", "Secondary", "Range"):
+                        have_effects.add(eff["name"].lower())
         if len(names) != len(set(names)):
             return -1e9, totals, {}
         prim = assign.get(("Primary", 0))
@@ -736,13 +790,16 @@ class Model:
                     useful[k] = max(0, min(useful[k], self.cap[k] - self.base[k]))
         stat_score = sum(v * self.w.get(k, 0) for k, v in useful.items())
         score += stat_score + sum(v for v, _ in best_focus.values())
+        missing_must = sorted(self.must - have_effects)
+        score -= 5000 * len(missing_must)   # a must-have effect outweighs any stats
         short = {}
         for k, need in self.mins.items():
             have = self.expected(k, totals.get(k, 0))
             if have < need:
                 short[k] = need - have
                 score -= (need - have) * max(self.w.get(k, 0), 1.0) * 25
-        return score, totals, {"focus": {k: n for k, (v, n) in best_focus.items()}, "short": short}
+        return score, totals, {"focus": {k: n for k, (v, n) in best_focus.items()}, "short": short,
+                               "missing_must": missing_must}
 
 
 # ---- the optimiser ------------------------------------------------------------------------------------------
@@ -816,7 +873,8 @@ def plan_exaltations(model, assign, library):
             continue
         dc = model.card(lib["donor"])
         for e in (dc or {}).get("effects", ()):
-            avail.append({"donor": lib["donor"], "kind": e["type"], "name": e["name"], "classes": dc["classes"]})
+            avail.append({"donor": lib["donor"], "kind": e["type"], "name": e["name"], "classes": dc["classes"],
+                          "slots": dc["slots"]})
     moves = []
     base_score, _, _ = model.set_score(assign, overrides)
     for _round in range(24):
@@ -836,6 +894,9 @@ def plan_exaltations(model, assign, library):
                 ov[a["kind"]] = a["donor"]
                 if not (model.item_classes(it, ov) & model.trio):
                     continue
+                host = model.card(it["base"])
+                if not host or not (set(a["slots"]) & set(host["slots"])):
+                    continue   # the game only takes an exaltation from an item that shares a slot with this one
                 trial = dict(overrides)
                 trial[it["uid"]] = ov
                 s, _, _ = model.set_score(assign, trial)
@@ -913,6 +974,50 @@ def upgrades(model, assign, overrides, seen):
     return out[:25]
 
 
+def effect_table(model, items, library, assign, overrides, prefs):
+    """Every effect on gear the trio can use and in the exaltation collection: where it comes from, what the
+    planner thinks it's worth, the player's own value or must-have, and whether the plan has it."""
+    rows = {}
+
+    def add(eff, source, how):
+        k = eff["name"].lower()
+        r = rows.setdefault(k, {"name": eff["name"], "type": eff["type"], "sources": [], "in_plan": False})
+        if len(r["sources"]) < 4 and source not in [x["item"] for x in r["sources"]]:
+            r["sources"].append({"item": source, "how": how})
+    for it in items:
+        card = model.card(it["base"])
+        if not model.usable(card):
+            continue
+        for eff in model.effects(it):
+            add(eff, it["base"], it["where"])
+    for lib in library:
+        dc = model.card(lib["donor"])
+        for e in (dc or {}).get("effects", ()):
+            add(dict(e), lib["donor"], "collection")
+    for pos, it in assign.items():
+        if it is None:
+            continue
+        for eff in model.effects(it, overrides.get(it["uid"])):
+            if eff["name"].lower() in rows and (eff["type"] != "proc" or pos[0] in ("Primary", "Secondary", "Range")):
+                rows[eff["name"].lower()]["in_plan"] = True
+    lower = {k.lower(): v for k, v in (prefs or {}).items()}
+    out = []
+    for k, r in rows.items():
+        slot = "Primary" if r["type"] == "proc" else "Head"
+        saved = model.prefs
+        model.prefs = {}                         # the planner's own value, not the player's
+        model._eff_cache.clear()
+        val, key = model.effect_value({"type": r["type"], "name": r["name"], "req": None}, slot)
+        model.prefs = saved
+        model._eff_cache.clear()
+        p = lower.get(k) or {}
+        r.update(auto=round(val, 1), kind=focus_kind(r["name"]) if r["type"] == "focus" else r["type"],
+                 yours=p.get("value"), must=bool(p.get("must")), text=model.effect_text(r["name"])[:220])
+        out.append(r)
+    out.sort(key=lambda r: (not r["must"], r["yours"] in (None, ""), not r["in_plan"], -r["auto"], r["name"]))
+    return out
+
+
 def guess_trio(model_cards, items, hint=None):
     """Three classes that can use the most of what's worn (the export doesn't say which trio is active)."""
     worn = [model_cards.get(it["base"].lower()) for it in items if it["worn_at"]]
@@ -932,7 +1037,8 @@ def guess_trio(model_cards, items, hint=None):
 
 # ---- running it -----------------------------------------------------------------------------------------------
 DEFAULTS = {"trio": [], "stance": "", "invocation": "", "level": None, "weights": {}, "minimums": {},
-            "any_slot_all": False, "keep": [], "race": "", "cap": None, "caps": {}, "buff_room": 0, "ranks": {}}
+            "any_slot_all": False, "keep": [], "race": "", "cap": None, "caps": {}, "buff_room": 0, "ranks": {},
+            "effects": {}, "sources": []}
 POLITE = 0.3    # seconds between wiki requests that weren't already cached
 RETRY_AFTER = 900   # a lookup the wiki didn't answer isn't asked again for 15 minutes
 
@@ -1043,7 +1149,8 @@ class Planner:
 
     def _model(self, trio, level, weights, settings, char=None):
         return Model({k: v for k, v in self.cards.items() if v}, trio, level, weights, settings.get("minimums"),
-                     settings.get("any_slot_all"), spelldb=self.spell_get, char=char)
+                     settings.get("any_slot_all"), spelldb=self.spell_get, char=char,
+                     effect_prefs=settings.get("effects"))
 
     def plan(self, items, library, scribed, settings, level_now):
         s = dict(DEFAULTS, **(settings or {}))
@@ -1058,7 +1165,8 @@ class Planner:
         stance = s["stance"] if s["stance"] in stances else ""
         inv_ = s["invocation"] if s["invocation"] in invs else ""
         profile = spell_profile(trio, level, scribed, lambda n: self.spell_get(n) if n else self.spell_all())
-        auto, why = auto_weights(trio, stance, inv_, profile)
+        sources = [x for x in (s.get("sources") or []) if x in DAMAGE_SOURCES]
+        auto, why = auto_weights(trio, stance, inv_, profile, sources)
         weights = dict(auto)
         for k, v in (s.get("weights") or {}).items():
             if k in weights and v is not None and v != "":
@@ -1068,7 +1176,8 @@ class Planner:
             if k in CAP_AAS and v not in (None, ""):
                 ranks[k] = int(v)
         char = character_stats(s.get("race"), trio, ranks, s.get("cap"), s.get("caps"), s.get("buff_room") or 0)
-        m = Model(cards, trio, level, weights, s.get("minimums"), s.get("any_slot_all"), spelldb=self.spell_get, char=char)
+        m = Model(cards, trio, level, weights, s.get("minimums"), s.get("any_slot_all"), spelldb=self.spell_get, char=char,
+                  effect_prefs=s.get("effects"))
         keep = {}
         worn_idx = {}
         for it in items:
@@ -1117,6 +1226,7 @@ class Planner:
         if missing:
             notes.append(f"{len(missing)} worn item(s) have no wiki card, so they score nothing: " + ", ".join(missing[:8]))
         lv = level_ups(m, assign, over, items, library)
+        effects = effect_table(m, items, library, assign, over, s.get("effects") or {})
         base, cap, rbonus = char
         expect = {}
         for k in ATTRS + RESIST5 + ["SV_VOID", "HP", "MP", "END", "AC"]:
@@ -1149,7 +1259,9 @@ class Planner:
                 "current": {"score": round(cur_score, 1), "totals": _round(cur_tot)},
                 "plan": {"score": round(plan_score, 1), "totals": _round(plan_tot), "short": parts.get("short", {}),
                          "focus": parts.get("focus", {})},
-                "character": character, "positions": rows, "moves": moves, "levelups": lv[:20], "missing": missing, "notes": notes,
+                "character": character, "effects": effects, "missing_must": parts.get("missing_must", []),
+                "sources": sources, "source_labels": {k: v[0] for k, v in DAMAGE_SOURCES.items()},
+                "positions": rows, "moves": moves, "levelups": lv[:20], "missing": missing, "notes": notes,
                 "library": len(library), "any_slot_all": bool(s.get("any_slot_all")), "keep": s.get("keep") or [],
                 "_assign": assign, "_over": over, "_trio": trio, "_level": level, "_char": char}
 

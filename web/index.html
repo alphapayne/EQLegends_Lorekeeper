@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.11";
+const UI_VERSION = "1.33.0-beta.12";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -1944,6 +1944,7 @@ $("#cv-filters").addEventListener("change", renderCharacter);
 let gpData = null, gpPoll = null, gpDraft = {weights: {}, minimums: {}};
 const GP_STATS = ["HP", "MP", "END", "AC", "STR", "STA", "AGI", "DEX", "WIS", "INT", "CHA", "ATK", "HASTE", "ACCURACY",
   "HP_REGEN", "MANA_REGEN", "END_REGEN", "SV_MAGIC", "SV_FIRE", "SV_COLD", "SV_POISON", "SV_DISEASE", "SV_VOID"];
+const GP_SOURCES = [["melee", "Melee"], ["ranged", "Ranged"], ["nukes", "Direct damage"], ["dots", "DoTs"], ["lifetaps", "Lifetaps"], ["pets", "Pets"], ["procs", "Procs / Spellblade"], ["healing", "Healing"]];
 const GP_KIND = {focus: "Focus", click: "Click", worn: "Worn", proc: "Proc", amp: "Amplification", orn: "Ornament"};
 const gpBusy = () => gpData && ["looking", "planning", "upgrades"].includes((gpData.job || {}).state);
 const gpLabel = k => (gpData && gpData.result && gpData.result.weight_labels || {})[k] || k;
@@ -1987,6 +1988,16 @@ function gpSettingsFromPage() {
     s.race = $("#gp-race").value; s.cap = $("#gp-cap").value.trim() || null; s.buff_room = $("#gp-buff").value.trim() || 0;
     s.caps = {}; document.querySelectorAll("[data-gp-capk]").forEach(i => { if (i.value.trim() !== "") s.caps[i.dataset.gpCapk] = +i.value; });
     s.ranks = {}; document.querySelectorAll("[data-gp-rank]").forEach(i => { if (i.value.trim() !== "") s.ranks[i.dataset.gpRank] = +i.value; });
+  }
+  if (document.querySelector("[data-gp-src]")) s.sources = [...document.querySelectorAll("[data-gp-src]:checked")].map(x => x.dataset.gpSrc);
+  if (document.querySelector("[data-gp-effv]")) {
+    const eff = Object.assign({}, s.effects || {});
+    document.querySelectorAll("[data-gp-effv]").forEach(i => {
+      const n = i.dataset.gpEffv, m = document.querySelector(`[data-gp-effm="${CSS.escape(n)}"]`);
+      const v = i.value.trim(), must = !!(m && m.checked);
+      if (v !== "" || must) eff[n] = {value: v === "" ? null : +v, must}; else delete eff[n];
+    });
+    s.effects = eff;
   }
   s.weights = {}; s.minimums = {};
   document.querySelectorAll("[data-gp-w]").forEach(i => { if (i.value.trim() !== "") s.weights[i.dataset.gpW] = +i.value; });
@@ -2057,6 +2068,8 @@ function renderGearInner() {
       <button class="btn primary" id="gp-run">Plan</button>
       <button class="btn" id="gp-refresh" title="Look every item up on the wiki again (slower)">Re-read wiki cards</button>
       <span id="gp-msg"></span></div>
+    <div class="toolbar" style="flex-wrap:wrap;gap:10px;margin:8px 0 0"><b title="Tick what your damage (or healing) mostly comes from: the plan weighs the stats, foci and effects for it more. Leave them all unticked to let the planner judge from your trio and spells.">My damage comes mostly from</b>
+      ${GP_SOURCES.map(([k, l]) => `<label><input type="checkbox" data-gp-src="${k}"${(st.sources || []).includes(k) ? " checked" : ""}> ${esc(l)}</label>`).join("")}</div>
     <div style="margin-top:6px">${guess}</div>
     <div style="margin-top:4px">${descOf(d.stances, curStance)}${descOf(d.invocations, curInv)}</div>
   </div>`;
@@ -2080,6 +2093,7 @@ function renderGearInner() {
     ${r.notes.length ? `<div class="muted" style="margin-top:8px">${r.notes.map(esc).join("<br>")}</div>` : ""}
     ${d.dataset && d.dataset.loaded ? `<div class="muted" style="margin-top:8px">Item cards from the EverQuest Legends Wiki's daily data${d.dataset.built ? `, built ${esc(dt(Date.parse(d.dataset.built) / 1000))}` : ""}.${d.dataset.error ? ` <span class="bad">${esc(d.dataset.error)}; using the copy you have.</span>` : ""}</div>`
       : d.dataset && d.dataset.error ? `<div class="bad" style="margin-top:8px">${esc(d.dataset.error)}. Without it, items are looked up one by one, which the wiki now refuses from apps that don't identify themselves.</div>` : ""}
+    ${(r.missing_must || []).length ? `<div class="bad" style="margin-top:8px">Nothing you own with this trio gives these must-have effects: ${esc(r.missing_must.join(", "))}.</div>` : ""}
     ${(r.unanswered || []).length ? `<div class="bad" style="margin-top:8px">The wiki didn't answer for ${r.unanswered.length} of your items, so this plan leaves them out: ${esc(r.unanswered.slice(0, 8).join(", "))}${r.unanswered.length > 8 ? "…" : ""}. Lorekeeper tries them again after 15 minutes; press <b>Plan</b> then.</div>` : ""}</div>`;
   // character stats and caps
   const ch = r.character;
@@ -2122,7 +2136,20 @@ function renderGearInner() {
     (r.moves.length ? `<ol style="margin:0;padding-left:22px">${r.moves.map(m => `<li style="margin:3px 0">Put <b>${itemLink(m.donor)}</b>'s ${esc(GP_KIND[m.kind])} <i>${esc(m.effect)}</i> on <b>${esc(m.item)}</b> (${esc(m.slot)})${m.replaces ? `, replacing ${esc(m.replaces)}` : ""}
         <span class="good">+${num(m.gain)}</span>${m.classes_after && m.classes_after.length < 16 ? ` <span class="muted">· usable by ${esc(m.classes_after.join(" "))} afterwards</span>` : ""}</li>`).join("")}</ol>`
       : `<div class="muted">No exaltation in your collection beats what the planned gear already has.</div>`) +
-    `<div class="muted" style="margin-top:6px">Slots open with item level: Focus at +1, Click +2, Worn +3, Proc +4, Amplification +11. An exaltation leaves the item usable only by the classes both items share. Each collection entry is used once here.</div></div>`;
+    `<div class="muted" style="margin-top:6px">Slots open with item level: Focus at +1, Click +2, Worn +3, Proc +4, Amplification +11. An exaltation has to come from an item that shares a slot with the one it goes on, and leaves that item usable only by the classes both share. Each collection entry is used once here.</div></div>`;
+  // effects: what the planner thinks each is worth, and the player's own value / must-have
+  const effs = r.effects || [], effPref = st.effects || {};
+  h += `<div class="card"><h3 style="margin:0 0 8px">Effects <span class="muted" style="text-transform:none">on your gear and in your collection: give any of them your own value, or make it a must-have</span></h3>
+    <div class="muted" style="margin-bottom:8px">The planner judges effects from their names and, if you've downloaded the spell list, what the spell does. Some builds rely on an effect it can't judge, like a worn effect that boosts the spell you proc with Spellblade: type a value (points, where 1 HP = 1 point) or tick <b>Must have</b>, and the plan keeps an item that gives it.</div>` +
+    (effs.length ? `<div class="scroll" style="max-height:420px"><table><tr><th class="l">Effect</th><th class="l">Type</th><th class="l">What it does</th><th class="l">From</th><th>In plan</th><th title="What the planner thinks it's worth, in points">Planner</th><th>Yours</th><th>Must have</th></tr>` +
+      effs.map(e => { const p = effPref[e.name] || {};
+        return `<tr${e.must || p.must ? ' style="background:var(--panel2)"' : ""}><td class="l">${esc(e.name)}</td><td class="l muted">${esc(GP_KIND[e.type] || e.type)}</td>
+          <td class="l muted" style="max-width:320px">${esc(e.text || "")}</td>
+          <td class="l muted">${e.sources.map(x => `${esc(x.item)}${x.how && x.how !== "Worn" ? ` <span class="pill">${esc(x.how)}</span>` : ""}`).join(", ")}</td>
+          <td>${e.in_plan ? '<span class="good">✓</span>' : ""}</td><td class="muted">${num(e.auto)}</td>
+          <td><input type="number" style="width:70px" data-gp-effv="${esc(e.name)}" value="${esc(p.value ?? "")}" placeholder="auto"></td>
+          <td><input type="checkbox" data-gp-effm="${esc(e.name)}"${p.must ? " checked" : ""}></td></tr>`; }).join("") + `</table></div>`
+      : `<div class="muted">No effects found on gear this trio can use.</div>`) + `</div>`;
   // level ups, in order
   const lv = r.levelups.filter(x => x.gain > 0.5);
   h += `<div class="card"><h3 style="margin:0 0 8px">What to level up next</h3>` + (lv.length ? `<table><tr><th>#</th><th class="l">Item</th><th>Level</th><th>Gain</th><th title="Merges needed for the next level: each level takes twice as many as the one before">Copies</th><th>Spare copies</th><th class="l">Opens</th></tr>` +
@@ -2184,7 +2211,7 @@ function gpBind() {
   ["#gp-run", "#gp-run2"].forEach(s => { const b = $(s); if (b) b.onclick = run; });
   if ($("#gp-refresh")) $("#gp-refresh").onclick = () => gpRun(true);
   if ($("#gp-reset")) $("#gp-reset").onclick = () => { el.querySelectorAll("[data-gp-w]").forEach(i => i.value = ""); gpDraft.weights = {}; run(); };
-  el.querySelectorAll("[data-gp-trio], #gp-stance, #gp-inv, #gp-any, [data-gp-keep], #gp-race, #gp-cap, #gp-buff, [data-gp-rank], [data-gp-capk]").forEach(x => x.onchange = run);
+  el.querySelectorAll("[data-gp-trio], #gp-stance, #gp-inv, #gp-any, [data-gp-keep], #gp-race, #gp-cap, #gp-buff, [data-gp-rank], [data-gp-capk], [data-gp-src], [data-gp-effv], [data-gp-effm]").forEach(x => x.onchange = run);
   if ($("#gp-level")) $("#gp-level").onchange = run;
   el.querySelectorAll("[data-gp-w]").forEach(i => i.oninput = () => { gpDraft.weights[i.dataset.gpW] = i.value; });
   el.querySelectorAll("[data-gp-min]").forEach(i => i.oninput = () => { gpDraft.minimums[i.dataset.gpMin] = i.value; });

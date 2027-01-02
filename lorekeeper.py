@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.11"
+VERSION = "1.33.0-beta.12"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -985,6 +985,21 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.12", "2027-01-01", [
+        "[fix] Gear planner: exaltations were suggested onto items the game won't take them on. An exaltation "
+        "has to come from an item that shares a slot with the one it goes on (every one in your inventory export "
+        "does), and the planner now keeps to that.",
+        "[new] Gear planner: Effects. Every effect on your gear and in your exaltation collection, with what it "
+        "does (from the spell list), what the planner thinks it's worth, your own value, and a Must have tick "
+        "that keeps an item with it in the plan. For builds the planner can't judge by itself, like a worn "
+        "effect that boosts the spell you proc with Spellblade.",
+        "[new] Gear planner: My damage comes mostly from (Melee, Ranged, Direct damage, DoTs, Lifetaps, Pets, "
+        "Procs / Spellblade, Healing): tick what your build relies on and the plan weighs those stats, foci and "
+        "effects more.",
+        "[improved] Gear planner: lifetap foci and effects (Improved Vampirism, Corruption of Life, anything whose "
+        "spell boosts lifetaps) count as lifetap damage, weighed by your lifetaps, Spellblade and Weapon "
+        "Affinity; a worn effect that raises spell damage by a percentage counts as a damage focus.",
+    ]),
     ("1.33.0-beta.11", "2027-01-01", [
         "[fix] An older copy of Lorekeeper could keep running after an update (from another folder, another "
         "port, or one that didn't answer), and the dashboard then connected to it instead of the new one. On "
@@ -2706,6 +2721,18 @@ class Engine:
             keep["cap"] = num(keep["cap"]) or None
         if "buff_room" in keep:
             keep["buff_room"] = num(keep["buff_room"]) or 0
+        if "sources" in keep:
+            keep["sources"] = [x for x in (keep.get("sources") or []) if x in gearplan.DAMAGE_SOURCES]
+        if "effects" in keep:   # {effect name: {"value": points or None, "must": bool}}
+            eff = {}
+            for name, v in (keep.get("effects") or {}).items():
+                if not isinstance(v, dict) or not str(name).strip():
+                    continue
+                val = v.get("value")
+                val = float(val) if re.fullmatch(r"-?\d+(\.\d+)?", str(val if val is not None else "").strip()) else None
+                if val is not None or v.get("must"):
+                    eff[str(name).strip()[:100]] = {"value": val, "must": bool(v.get("must"))}
+            keep["effects"] = eff
         if "caps" in keep:
             keep["caps"] = {k: num(v) for k, v in (keep.get("caps") or {}).items() if k in gearplan.ATTRS and num(v)}
         if "ranks" in keep:

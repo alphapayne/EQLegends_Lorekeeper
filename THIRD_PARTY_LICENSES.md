@@ -24,6 +24,10 @@ It includes or uses the following, each under its own license.
   license, listed on its model card.
 - **EverQuest Legends Wiki** (eqlwiki.com) pages: read when you look up an item, quest or spell. The
   wiki's content belongs to its authors; Lorekeeper keeps a local cache only for your own use.
+- **EverQuest Legends Wiki daily item data** (the wiki's dataset, published at
+  [github.com/Maergoth/EQL-EOZ](https://github.com/Maergoth/EQL-EOZ/tree/dataset)): downloaded for the Gear planner
+  and item pop-ups. New contributions to the wiki are under
+  [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/); see eqlwiki.com/EQLWiki:Copyrights.
 
 ## Trademarks
 

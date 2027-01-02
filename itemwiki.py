@@ -479,6 +479,15 @@ class ItemWiki:
             return {"error": f"Couldn't reach the EverQuest Legends Wiki ({getattr(exc, 'reason', exc)}).",
                     "name": name, "url": page_url(name)}
         if "error" in data:
+            code = (data.get("error") or {}).get("code") or ""
+            if code not in ("missingtitle", "invalidtitle", "missing"):
+                # the wiki refused (since 31 Dec 2026 it needs apps to identify themselves) or failed: an
+                # error, not "no such page", so nothing is remembered and it's asked again next time
+                msg = (data["error"].get("info") or code)[:200]
+                if hit:
+                    return dict(hit, cached=True, stale=True)
+                return {"error": f"The EverQuest Legends Wiki refused the lookup ({code}: {msg})",
+                        "name": name, "url": page_url(name), "code": code}
             info = {"found": False, "name": name, "url": page_url(name)}
         else:
             p = data.get("parse") or {}

@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.8"
+VERSION = "1.33.0-beta.9"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -39,6 +39,7 @@ import spells  # noqa: E402
 import eqfiles  # noqa: E402
 import itemwiki  # noqa: E402
 import gearplan  # noqa: E402
+import wikidataset  # noqa: E402
 WEB_DIR = os.path.join(HERE, "web")
 IS_WIN = os.name == "nt"
 
@@ -984,6 +985,19 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.9", "2027-01-01", [
+        "[fix] Since 31 December 2026 the EverQuest Legends Wiki refuses lookups from apps that don't identify "
+        "themselves, so every Gear planner lookup failed. The planner now reads item cards from the wiki's daily "
+        "item data (what the wiki asks apps to use for lookups in bulk): one download of about 8 MB from GitHub, "
+        "refreshed when the wiki publishes a new day's copy and checked before use. A whole plan now takes "
+        "seconds.",
+        "[fix] Item pop-ups (\"What's this item for?\") show the item's stats and drops from the wiki's daily data "
+        "when the wiki refuses the live lookup. Quests, recipes and merchants need the live lookup, which isn't "
+        "available yet.",
+        "[fix] A lookup the wiki refused was saved as \"no such page\" for a day. Refusals aren't saved now.",
+        "[fix] Gear planner: arrows' damage counts toward your bow, and a Summoning Haste focus counts as a pet "
+        "focus.",
+    ]),
     ("1.33.0-beta.8", "2027-01-01", [
         "[fix] Gear planner: items the wiki didn't answer for (busy, refusing too many requests, or timing out) "
         "weren't remembered, so every replan asked the wiki for them again, slowly. They're now skipped for 15 "
@@ -2192,7 +2206,10 @@ class Engine:
         self.spellbook = spells.SpellBook(os.path.join(DATA_DIR, "spells.json"))
         self.eqfiles = eqfiles.EQFiles(os.path.join(DATA_DIR, "eqfiles"))
         self.eqfiles_checked = 0
-        self.gearplan = gearplan.Planner(lambda n: item_wiki().lookup(n), self.spellbook.get,
+        self.wikidata = wikidataset.Dataset(DATA_DIR, f"Lorekeeper/{VERSION} (EverQuest Legends log parser)")
+        # item cards come from the wiki's daily dataset (what the wiki asks apps to use for bulk lookups); the
+        # page-by-page lookup is only for an item the dataset doesn't have
+        self.gearplan = gearplan.Planner(self._gear_lookup, self.spellbook.get,
                                          lambda: self.spellbook.view()["spells"], time.sleep)
         self.gearplan_thread = None
         self.gearplan_aa_state = {}
@@ -2649,6 +2666,13 @@ class Engine:
         self.tailer.start()
 
     # ---- gear planner ----------------------------------------------------------------------------------
+    def _gear_lookup(self, name, refresh=False):
+        if self.wikidata.items is not None:
+            # everything the wiki has is in its dataset: an item that isn't there has no card (quest items and
+            # the like), and asking the wiki page by page would only be refused
+            return self.wikidata.lookup(name)
+        return item_wiki().lookup(name, refresh=refresh)
+
     def _gear_key(self):
         return f"{self.char}_{self.server}" if self.char else "default"
 
@@ -2738,6 +2762,7 @@ class Engine:
         self.refresh_eqfiles()   # a new /outputfile export is noticed here too (at most every 10 s)
         p = self.gearplan
         return {"job": p.job, "result": gearplan.public(p.result), "settings": self.gear_settings(),
+                "dataset": self.wikidata.info(),
                 "planned_from": getattr(self, "gearplan_from", None),
                 "files": self.gear_files(), "char": self.char, "level": getattr(self, "level", None),
                 "classes": gearplan.CLASSES, "has_spells": bool(self.spellbook.names()),
@@ -2764,6 +2789,13 @@ class Engine:
         log_path = self.log_path
 
         def work():
+            before = self.wikidata.meta.get("version")
+            self.gearplan.job = {"state": "looking", "phase": "dataset", "done": 0, "total": None}
+            self.wikidata.ensure(progress=lambda size: self.gearplan.job.update(download=size))
+            if self.wikidata.meta.get("version") != before or refresh:
+                self.gearplan.cards = {}   # a new day's data: read the cards again
+                self.gearplan.failed = {}
+            self.gearplan.dataset = self.wikidata.info()
             if log_path:   # reincarnation and AA ranks, from the whole log (only new lines after the first time)
                 try:
                     self.gearplan.aa_ranks = dict(gearplan.scan_aa_ranks(log_path, self.gearplan_aa_state))
@@ -5847,7 +5879,18 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=w.refresh_tags, daemon=True).start()   # weekly, in the background
                 return self._send(200, w.tags())
             if p == "/api/item":
-                return self._send(200, item_wiki().lookup(q.get("name", ""), refresh=q.get("refresh") == "1"))
+                info = item_wiki().lookup(q.get("name", ""), refresh=q.get("refresh") == "1")
+                if (info.get("error") and info.get("code")) or info.get("found") is False:   # refused, or "no page" saved from a refusal
+                    # the wiki refused a live lookup (it needs apps to identify themselves since 31 Dec 2026):
+                    # show the item from the wiki's daily data instead, without quests and recipes
+                    if e.wikidata.ensure():
+                        d = e.wikidata.lookup(q.get("name", ""))
+                        if d.get("found"):
+                            info = dict(d, quests=[], recipes=[], crafted=[], sold_by=[], value=None,
+                                        notes=["From the wiki's daily item data: the wiki now refuses live lookups "
+                                               "from apps that don't identify themselves, so quests, recipes and "
+                                               "merchants aren't shown. Open the wiki page for those."])
+                return self._send(200, info)
             if p == "/api/fights/hidden":
                 with e.lock:
                     return self._send(200, e.hidden_brief(int(q.get("limit", 100))))

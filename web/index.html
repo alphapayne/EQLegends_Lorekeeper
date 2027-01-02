@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.8";
+const UI_VERSION = "1.33.0-beta.9";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -1962,6 +1962,9 @@ async function refreshGear() {
 }
 // what a running lookup is doing: reading saved cards (fast) or asking the wiki (the first time, or again a week later)
 function gpJobLine(job) {
+  if (job.phase === "dataset")
+    return job.download ? `Downloading the wiki's item data (${(job.download / 1048576).toFixed(1)} MB; only when the wiki publishes a new day's copy)…`
+      : "Checking for a newer copy of the wiki's item data…";
   const n = job.total ? ` ${job.done} of ${job.total}` : "";
   const f = job.fetched || 0, bad = job.failed || 0;
   return (f ? `Looking up ${esc(job.phase || "items")} on the EverQuest Legends Wiki…${n} <span class="muted">(${f} from the wiki, ${job.saved || 0} saved; cards are kept for a week)</span>`
@@ -2055,6 +2058,8 @@ function renderGear() {
         The score is points, with 1 HP = 1 point: compare plans with it, not other players.</div></div>
     ${Object.keys(r.plan.short || {}).length ? `<div class="bad" style="margin-top:8px">Can't reach these minimums with what you own: ${Object.entries(r.plan.short).map(([k, v]) => `${esc(gpLabel(k))} (${int(v)} short)`).join(", ")}</div>` : ""}
     ${r.notes.length ? `<div class="muted" style="margin-top:8px">${r.notes.map(esc).join("<br>")}</div>` : ""}
+    ${d.dataset && d.dataset.loaded ? `<div class="muted" style="margin-top:8px">Item cards from the EverQuest Legends Wiki's daily data${d.dataset.built ? `, built ${esc(dt(Date.parse(d.dataset.built) / 1000))}` : ""}.${d.dataset.error ? ` <span class="bad">${esc(d.dataset.error)}; using the copy you have.</span>` : ""}</div>`
+      : d.dataset && d.dataset.error ? `<div class="bad" style="margin-top:8px">${esc(d.dataset.error)}. Without it, items are looked up one by one, which the wiki now refuses from apps that don't identify themselves.</div>` : ""}
     ${(r.unanswered || []).length ? `<div class="bad" style="margin-top:8px">The wiki didn't answer for ${r.unanswered.length} of your items, so this plan leaves them out: ${esc(r.unanswered.slice(0, 8).join(", "))}${r.unanswered.length > 8 ? "…" : ""}. Lorekeeper tries them again after 15 minutes; press <b>Plan</b> then.</div>` : ""}</div>`;
   // character stats and caps
   const ch = r.character;

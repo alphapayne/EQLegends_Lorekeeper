@@ -321,7 +321,7 @@ def effect_rank(name):
 
 FOCUS_KINDS = [   # (kind, pattern) first match wins
     ("heal", r"heal"),
-    ("pet", r"\bpet"),
+    ("pet", r"\bpet|summon"),
     ("damage", r"damage|fury|burning|conflagra|destruct|anger|wrath|vengeance|potency"),
     ("det_haste", r"affliction haste|quickening|quick (?:cast|evocation)"),
     ("ben_haste", r"enhancement haste"),
@@ -672,6 +672,9 @@ class Model:
 
     def weapon_value(self, stats, slot):
         dmg, delay = stats.get("DMG") or 0, stats.get("DELAY") or 0
+        if slot == "Ammo" and dmg:
+            # arrows add their damage to each bow shot: value them like bow damage at a typical bow delay
+            return dmg / 60 * 100 * self.w.get("range_weapon", 0) * 0.5
         if not dmg or not delay:
             return 0.0
         ratio = dmg / delay * 100
@@ -964,6 +967,7 @@ class Planner:
         self.aa_ranks = {}       # from the log (set by the caller before a run)
         self.cancel = False      # set to stop a run early (new settings): it ends at its next item
         self.failed = {}         # lower-case name -> time to try the wiki again
+        self.dataset = {}        # the wiki dataset's version and state (set by the caller)
         self.errors_in_a_row = 0
 
     def _card(self, name, force=False):
@@ -978,7 +982,7 @@ class Planner:
         if not force and self.failed.get(k, 0) > time.time():
             self.job["failed"] = self.job.get("failed", 0) + 1
             return None
-        info = self.lookup(name, refresh=force) if force else self.lookup(name)
+        info = self.lookup(name, refresh=True) if force else self.lookup(name)
         if info.get("cached") and not info.get("stale"):
             self.job["saved"] = self.job.get("saved", 0) + 1
         else:

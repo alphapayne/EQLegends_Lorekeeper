@@ -26,7 +26,7 @@ tar xzf "$PY_TGZ" -C "$PKG"   # -> Lorekeeper/python
 cp "$ROOT"/windows/*.bat "$ROOT"/windows/README-Windows.txt "$PKG/"
 cp "$ROOT"/README.md "$ROOT"/LICENSE "$ROOT"/THIRD_PARTY_LICENSES.md "$PKG/"
 cp "$ROOT"/windows/app/*.ps1 "$A/"
-cp "$ROOT"/{lorekeeper.py,quests.py,spells.py,eqfiles.py,itemwiki.py,gearplan.py} "$A/"
+cp "$ROOT"/{lorekeeper.py,quests.py,spells.py,eqfiles.py,itemwiki.py,gearplan.py,wikidataset.py} "$A/"
 cp "$ROOT"/web/*.html "$A/web/"
 cp "$ROOT"/data/* "$A/data/"
 python3 - "$VER" "$DIST" "$STAGE" "$ROOT" <<'PY'

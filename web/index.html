@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.7";
+const UI_VERSION = "1.33.0-beta.8";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -1960,6 +1960,14 @@ async function refreshGear() {
   clearTimeout(gpPoll);
   if (gpBusy()) gpPoll = setTimeout(() => { if (cvKind === "gear" && tab === "character") refreshGear(); }, 1000);
 }
+// what a running lookup is doing: reading saved cards (fast) or asking the wiki (the first time, or again a week later)
+function gpJobLine(job) {
+  const n = job.total ? ` ${job.done} of ${job.total}` : "";
+  const f = job.fetched || 0, bad = job.failed || 0;
+  return (f ? `Looking up ${esc(job.phase || "items")} on the EverQuest Legends Wiki…${n} <span class="muted">(${f} from the wiki, ${job.saved || 0} saved; cards are kept for a week)</span>`
+            : `Checking ${esc(job.phase || "items")} against saved cards…${n}`) +
+    (bad ? ` <span class="bad">${bad} the wiki didn't answer: they're skipped for now and tried again in 15 minutes.</span>` : "");
+}
 function gpSettingsFromPage() {
   const s = Object.assign({}, gpData.settings || {});
   s.trio = [...document.querySelectorAll("[data-gp-trio]")].map(x => x.value).filter(Boolean);
@@ -2034,7 +2042,7 @@ function renderGear() {
     <div style="margin-top:4px">${descOf(d.stances, curStance)}${descOf(d.invocations, curInv)}</div>
   </div>`;
   const top = h;
-  h = ["looking", "planning", "error"].includes(job.state) ? `<div class="card" style="padding:8px 14px">${job.state === "looking" ? `<div class="muted" style="margin-top:6px">Looking up ${esc(job.phase || "items")} on the EverQuest Legends Wiki… ${job.total ? `${job.done} of ${job.total}` : ""} <span class="muted">(only the first time: cards are kept for a week)</span></div>`
+  h = ["looking", "planning", "error"].includes(job.state) ? `<div class="card" style="padding:8px 14px">${job.state === "looking" ? `<div class="muted" style="margin-top:6px">${gpJobLine(job)}</div>`
       : job.state === "planning" ? `<div class="muted" style="margin-top:6px">Planning…</div>`
       : job.state === "error" ? `<div class="bad" style="margin-top:6px">${esc(job.error)}</div>` : ""}</div>` : "";
   if (!r) { gpPaint(top, h + (job.state === "idle" ? `<div class="empty">Pick your trio and press <b>Plan</b>.</div>` : "")); return; }
@@ -2046,7 +2054,8 @@ function renderGear() {
       <div class="muted" style="flex:1;min-width:260px">Spells counted: ${prof.count ? `${prof.count} from your ${prof.source === "spellbook" ? "spellbook export" : "trio's spell lists up to level " + esc(r.level || "?")}` : "none"}${prof.count ? ` (${pc.nuke || 0} direct damage, ${pc.dot || 0} DoTs, ${pc.heal || 0} heals, ${pc.buff || 0} buffs, ${pc.pet || 0} pets, ${pc.debuff || 0} other detrimental).` : d.has_spells ? "." : "; download the spell list on the Spells tab so foci are weighed by what you cast."}
         The score is points, with 1 HP = 1 point: compare plans with it, not other players.</div></div>
     ${Object.keys(r.plan.short || {}).length ? `<div class="bad" style="margin-top:8px">Can't reach these minimums with what you own: ${Object.entries(r.plan.short).map(([k, v]) => `${esc(gpLabel(k))} (${int(v)} short)`).join(", ")}</div>` : ""}
-    ${r.notes.length ? `<div class="muted" style="margin-top:8px">${r.notes.map(esc).join("<br>")}</div>` : ""}</div>`;
+    ${r.notes.length ? `<div class="muted" style="margin-top:8px">${r.notes.map(esc).join("<br>")}</div>` : ""}
+    ${(r.unanswered || []).length ? `<div class="bad" style="margin-top:8px">The wiki didn't answer for ${r.unanswered.length} of your items, so this plan leaves them out: ${esc(r.unanswered.slice(0, 8).join(", "))}${r.unanswered.length > 8 ? "…" : ""}. Lorekeeper tries them again after 15 minutes; press <b>Plan</b> then.</div>` : ""}</div>`;
   // character stats and caps
   const ch = r.character;
   if (ch) {
@@ -2100,7 +2109,7 @@ function renderGear() {
     : `<div class="muted">Nothing in the plan gains from another level.</div>`) + `</div>`;
   // upgrades to chase
   h += `<div class="card"><h3 style="margin:0 0 8px">Upgrades to chase <span class="muted" style="text-transform:none">items that dropped in your log that you don't own</span></h3>` +
-    (r.upgrades_state !== "done" ? `<div class="muted">${job.state === "upgrades" ? `Looking these up on the wiki… ${job.done} of ${job.total}` : "Waiting…"}</div>`
+    (r.upgrades_state !== "done" ? `<div class="muted">${job.state === "upgrades" ? gpJobLine(job) : "Waiting…"}</div>`
       : r.upgrades.length ? `<table><tr><th class="l">Item</th><th class="l">Slot</th><th>Gain at +0</th><th class="l">Replaces</th><th class="l">Drops from</th><th class="l">You saw it drop from</th></tr>` +
         r.upgrades.map(u => `<tr><td class="l">${itemLink(u.item)}</td><td class="l">${esc(u.slot)}</td><td class="good">+${num(u.gain)}</td><td class="l muted">${esc(u.replaces || "empty slot")}${u.replaces_nocard ? ` <span class="pill" title="The wiki has no card for what you wear there, so the gain counts it as nothing">no wiki card</span>` : ""}</td>
           <td class="l">${(u.drops || []).slice(0, 3).map(z => `${esc(z.zone)}${z.mobs && z.mobs.length ? `: <span class="muted">${esc(z.mobs.slice(0, 3).join(", "))}</span>` : ""}`).join("<br>") || `<span class="muted">not on the wiki yet</span>`}</td>

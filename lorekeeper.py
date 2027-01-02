@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.7"
+VERSION = "1.33.0-beta.8"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -984,6 +984,14 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.8", "2027-01-01", [
+        "[fix] Gear planner: items the wiki didn't answer for (busy, refusing too many requests, or timing out) "
+        "weren't remembered, so every replan asked the wiki for them again, slowly. They're now skipped for 15 "
+        "minutes and listed in the plan, the planner eases off when the wiki pushes back, and it asks the wiki "
+        "a little more gently the first time.",
+        "[improved] Gear planner: the progress line says whether it's checking your saved cards (fast) or "
+        "looking items up on the wiki, with how many came from each and how many the wiki didn't answer.",
+    ]),
     ("1.33.0-beta.7", "2027-01-01", [
         "[fix] Gear planner: your race, stat cap, AA ranks and Keep ticks disappeared right after you set them "
         "while the planner was still looking up upgrades on the wiki: the boxes showed the last finished plan "

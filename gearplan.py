@@ -930,7 +930,8 @@ def guess_trio(model_cards, items, hint=None):
 # ---- running it -----------------------------------------------------------------------------------------------
 DEFAULTS = {"trio": [], "stance": "", "invocation": "", "level": None, "weights": {}, "minimums": {},
             "any_slot_all": False, "keep": [], "race": "", "cap": None, "caps": {}, "buff_room": 0, "ranks": {}}
-POLITE = 0.15   # seconds between wiki requests that weren't already cached
+POLITE = 0.3    # seconds between wiki requests that weren't already cached
+RETRY_AFTER = 900   # a lookup the wiki didn't answer isn't asked again for 15 minutes
 
 
 def pos_key(pos):
@@ -962,16 +963,36 @@ class Planner:
         self.key = None
         self.aa_ranks = {}       # from the log (set by the caller before a run)
         self.cancel = False      # set to stop a run early (new settings): it ends at its next item
+        self.failed = {}         # lower-case name -> time to try the wiki again
+        self.errors_in_a_row = 0
 
     def _card(self, name, force=False):
+        """The card for an item: from memory, from the saved lookups (a week), or from the wiki. A lookup the
+        wiki didn't answer is remembered for RETRY_AFTER seconds so replanning doesn't ask again and again,
+        and a run of them slows the requests down."""
+        import time
         k = name.lower()
         if k in self.cards and not force:
+            self.job["saved"] = self.job.get("saved", 0) + 1
             return self.cards[k]
-        info = self.lookup(name)
+        if not force and self.failed.get(k, 0) > time.time():
+            self.job["failed"] = self.job.get("failed", 0) + 1
+            return None
+        info = self.lookup(name, refresh=force) if force else self.lookup(name)
+        if info.get("cached") and not info.get("stale"):
+            self.job["saved"] = self.job.get("saved", 0) + 1
+        else:
+            self.job["fetched"] = self.job.get("fetched", 0) + 1
+        if info.get("error") and not info.get("stats"):
+            self.failed[k] = time.time() + RETRY_AFTER
+            self.job["failed"] = self.job.get("failed", 0) + 1
+            self.errors_in_a_row += 1
+            self.sleep(min(30, 2 ** min(self.errors_in_a_row, 5)))   # the wiki is busy or refusing: ease off
+            return None
+        self.errors_in_a_row = 0
+        self.failed.pop(k, None)
         if not info.get("cached"):
             self.sleep(POLITE)
-        if info.get("error") and not info.get("stats"):
-            return None   # offline: don't remember the miss
         self.cards[k] = card_from_info(info)
         return self.cards[k]
 
@@ -980,20 +1001,24 @@ class Planner:
         try:
             items, library = build_inventory(inv)
             names = lookup_names(items, library)
-            self.job = {"state": "looking", "done": 0, "total": len(names), "phase": "your items"}
+            self.job = {"state": "looking", "done": 0, "total": len(names), "phase": "your items",
+                        "saved": 0, "fetched": 0, "failed": 0}
             for i, n in enumerate(names):
                 if self.cancel:
                     return
                 self._card(n, force=refresh)
                 self.job["done"] = i + 1
+            failed_mine = sorted(n for n in names if n.lower() in self.failed)
             self.job = {"state": "planning"}
             res = self.plan(items, library, scribed, settings, level_now)
+            res["unanswered"] = failed_mine
             res["upgrades"], res["upgrades_state"] = [], "looking"
             self.result = res
             # phase 2: things seen drop that aren't owned
             owned = {it["base"].lower() for it in items}
             todo = [n for n in seen_loot if n.lower() not in owned][:200]
-            self.job = {"state": "upgrades", "done": 0, "total": len(todo), "phase": "items seen in your logs"}
+            self.job = {"state": "upgrades", "done": 0, "total": len(todo), "phase": "items seen in your logs",
+                        "saved": 0, "fetched": 0, "failed": 0}
             seen = {}
             for i, n in enumerate(todo):
                 if self.cancel:

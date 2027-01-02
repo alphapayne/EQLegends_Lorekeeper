@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.6";
+const UI_VERSION = "1.33.0-beta.7";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -2052,24 +2052,24 @@ function renderGear() {
   if (ch) {
     const X = ch.expected, attrs = ["STR", "STA", "AGI", "DEX", "WIS", "INT", "CHA"];
     const over = attrs.filter(k => X[k] && X[k].over_plan > 0);
-    h += `<div class="card"><h3 style="margin:0 0 8px">Character stats and caps <span class="muted" style="text-transform:none">expected sheet values without buffs</span></h3>
+    h += `<div class="card"><h3 style="margin:0 0 8px">Character stats and caps <span class="muted" style="text-transform:none">expected sheet values without buffs${gpBusy() && job.state !== "upgrades" ? " · updating…" : ""}</span></h3>
       <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:0 0 8px">
-        <b>Race</b> <select id="gp-race"><option value="">— pick —</option>${ch.races.map(x => `<option${x === ch.race ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>
+        <b>Race</b> <select id="gp-race"><option value="">— pick —</option>${ch.races.map(x => `<option${x === (st.race ?? ch.race) ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>
         <b title="The highest your attributes can go, as the game shows it (with every AA and reincarnation that raises it already counted). Leave it empty for no cap. If one attribute's cap is different, type it in that row's Cap box below.">Stat cap</b>
-        <input id="gp-cap" type="number" min="1" style="width:70px" value="${esc(ch.cap || "")}" placeholder="500+">
+        <input id="gp-cap" type="number" min="1" style="width:70px" value="${esc(st.cap || "")}" placeholder="500+">
         <b title="Keep this many points under each cap for buffs, so the plan doesn't stack gear stats that buffs would push past the cap">Room for buffs</b>
         <input id="gp-buff" type="number" min="0" style="width:60px" value="${esc(st.buff_room || "")}" placeholder="0">
         <span class="muted">Type the cap your game shows; it's used as is.</span>
-        ${[ch.cap, ...Object.values(ch.expected).map(x => x.cap_yours)].some(c => c && c + 0 < 500) ? `<span class="bad">A cap under 500 is lower than EverQuest Legends uses (classic EverQuest's 255 doesn't apply): check it against your game.</span>` : ""}
+        ${[st.cap, ...Object.values(st.caps || {})].some(c => c && c + 0 < 500) ? `<span class="bad">A cap under 500 is lower than EverQuest Legends uses (classic EverQuest's 255 doesn't apply): check it against your game.</span>` : ""}
       </div>
       <table style="margin-bottom:10px"><tr><th class="l">AA (stats and resists)</th><th class="l">Effect</th><th>In your log</th><th>Yours</th></tr>` +
       ch.aas.map(a => `<tr><td class="l">${esc(a.name)}</td><td class="l muted">${esc(a.desc)}</td><td>${a.log != null ? `rank ${a.log}` : `<span class="muted">not seen</span>`}</td>
-        <td><input type="number" min="0" max="${a.max}" style="width:60px" data-gp-rank="${esc(a.name)}" value="${esc(a.yours ?? "")}" placeholder="${esc(a.log ?? 0)}" title="Leave empty to use what your log shows"></td></tr>`).join("") + `</table>
+        <td><input type="number" min="0" max="${a.max}" style="width:60px" data-gp-rank="${esc(a.name)}" value="${esc((st.ranks || {})[a.name] ?? "")}" placeholder="${esc(a.log ?? 0)}" title="Leave empty to use what your log shows"></td></tr>`).join("") + `</table>
       ${ch.reincarnations.length ? `<div class="muted" style="margin-bottom:8px">Reincarnations in your log: ${ch.reincarnations.map(x => `${esc(x.name.replace(/^(Race|Class) Reincarnation: /, ""))} ${x.rank}`).join(", ")}. Ranks are read from the "You have gained the ability" / "You have improved" lines; anything from before your log starts needs typing in.</div>` : ""}
       ${ch.has_base ? `<table><tr><th class="l">Stat</th><th title="Race + your three classes' modifiers + AAs">Base</th><th>Gear now</th><th>Gear plan</th><th>Expected now</th><th>Expected with plan</th><th>Cap</th><th class="l"></th></tr>` +
         [...attrs, "SV_MAGIC", "SV_FIRE", "SV_COLD", "SV_POISON", "SV_DISEASE", "SV_VOID", "HP", "MP", "END", "AC"].map(k => { const x = X[k] || {};
           return `<tr><td class="l">${esc(gpLabel(k))}</td><td class="muted">${x.base != null ? int(x.base) : ""}</td><td>${int(x.gear_now)}</td><td>${int(x.gear_plan)}</td>
-            <td>${int(x.now)}</td><td class="${x.plan > x.now ? "good" : x.plan < x.now ? "bad" : ""}"><b>${int(x.plan)}</b></td><td>${attrs.includes(k) ? `<input type="number" min="1" style="width:64px" data-gp-capk="${k}" value="${esc(x.cap_yours ?? "")}" placeholder="${esc(ch.cap || "none")}" title="This attribute's cap, if it isn't the Stat cap above">` : ""}</td>
+            <td>${int(x.now)}</td><td class="${x.plan > x.now ? "good" : x.plan < x.now ? "bad" : ""}"><b>${int(x.plan)}</b></td><td>${attrs.includes(k) ? `<input type="number" min="1" style="width:64px" data-gp-capk="${k}" value="${esc((st.caps || {})[k] ?? "")}" placeholder="${esc(st.cap || "none")}" title="This attribute's cap, if it isn't the Stat cap above">` : ""}</td>
             <td class="l">${x.over_plan ? `<span class="bad">${int(x.over_plan)} over the cap (wasted)</span>` : x.cap && x.cap - x.plan <= 10 ? `<span class="muted">at the cap${st.buff_room ? " (less room for buffs)" : ""}</span>` : ""}</td></tr>`; }).join("") +
         `</table><div class="muted" style="margin-top:6px">${over.length ? "Points over the cap don't count in the plan's score. " : ""}${ch.cap || Object.values(X).some(x => x.cap) ? "" : "No stat cap set, so nothing is capped. "}HP, mana and endurance are from gear only (the game adds level, class and stamina on top). Resists are gear plus the AAs above.</div>`
       : `<div class="muted">Pick your race to see expected stats. The plan then stops counting attribute points past your cap.</div>`}
@@ -2082,7 +2082,7 @@ function renderGear() {
     r.positions.map(p => `<tr${p.changed ? ' style="background:var(--panel2)"' : ""}><td class="l">${esc(p.label)}</td>
       <td class="l">${gpItem(p.current)}</td><td class="l">${p.changed ? gpItem(p.plan, {where: true}) : `<span class="muted">same</span>`}</td>
       <td class="l muted">${p.changed ? p.diff.map(x => `<span class="${x.delta > 0 ? "good" : "bad"}">${x.delta > 0 ? "+" : ""}${num(x.delta)} ${esc(gpLabel(x.stat))}</span>`).join(", ") : ""}</td>
-      <td><input type="checkbox" data-gp-keep="${esc(p.pos)}"${(r.keep || []).includes(p.pos) ? " checked" : ""}></td></tr>`).join("") + `</table></div>`;
+      <td><input type="checkbox" data-gp-keep="${esc(p.pos)}"${(st.keep || []).includes(p.pos) ? " checked" : ""}></td></tr>`).join("") + `</table></div>`;
   // exaltations
   h += `<div class="card"><h3 style="margin:0 0 8px">Exaltations <span class="muted" style="text-transform:none">from your collection (${r.library} on your key ring)</span></h3>` +
     (r.moves.length ? `<ol style="margin:0;padding-left:22px">${r.moves.map(m => `<li style="margin:3px 0">Put <b>${itemLink(m.donor)}</b>'s ${esc(GP_KIND[m.kind])} <i>${esc(m.effect)}</i> on <b>${esc(m.item)}</b> (${esc(m.slot)})${m.replaces ? `, replacing ${esc(m.replaces)}` : ""}
@@ -2109,7 +2109,7 @@ function renderGear() {
   // stats with minimums, and weights
   h += `<div class="card"><h3 style="margin:0 0 8px">Minimums and weights <span class="muted" style="text-transform:none">set a minimum and the plan keeps to it where it can</span></h3>
     <table><tr><th class="l">Stat</th><th>Now</th><th>Plan</th><th>Minimum</th><th>Weight <span class="muted">(auto)</span></th><th class="l">Weight yours</th><th class="l muted">Adjusted by</th></tr>` +
-    GP_STATS.map(k => { const ex = r.character && r.character.expected[k], now = ex ? ex.now : r.current.totals[k] || 0, pl = ex ? ex.plan : r.plan.totals[k] || 0, mn = gpDraft.minimums[k] ?? (r.minimums[k] ?? ""), wv = gpDraft.weights[k] ?? ((st.weights || {})[k] ?? "");
+    GP_STATS.map(k => { const ex = r.character && r.character.expected[k], now = ex ? ex.now : r.current.totals[k] || 0, pl = ex ? ex.plan : r.plan.totals[k] || 0, mn = gpDraft.minimums[k] ?? ((st.minimums || {})[k] ?? ""), wv = gpDraft.weights[k] ?? ((st.weights || {})[k] ?? "");
       return `<tr><td class="l">${esc(gpLabel(k))}</td><td>${num(now)}</td><td class="${pl > now ? "good" : pl < now ? "bad" : ""}">${num(pl)}</td>
         <td><input type="number" style="width:70px" data-gp-min="${k}" value="${esc(mn)}"></td><td class="muted">${r.auto_weights[k]}</td>
         <td class="l"><input type="number" step="0.1" style="width:70px" data-gp-w="${k}" value="${esc(wv)}" placeholder="auto"></td><td class="l muted">${esc((r.why[k] || []).join(", "))}</td></tr>`; }).join("") +

@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.6"
+VERSION = "1.33.0-beta.7"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -984,6 +984,12 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.7", "2027-01-01", [
+        "[fix] Gear planner: your race, stat cap, AA ranks and Keep ticks disappeared right after you set them "
+        "while the planner was still looking up upgrades on the wiki: the boxes showed the last finished plan "
+        "instead of your settings, and the new plan waited for the lookups to finish. The boxes now keep what you "
+        "set, and a change stops the run in progress and plans again straight away (the lookups carry on after).",
+    ]),
     ("1.33.0-beta.6", "2027-01-01", [
         "[improved] Gear planner: the Stat cap box hints 500+, and a cap under 500 gets a note to check it "
         "against the game (classic EverQuest's 255 doesn't apply to EverQuest Legends).",
@@ -2737,8 +2743,12 @@ class Engine:
         if not inv:
             return False
         if self.gearplan_thread and self.gearplan_thread.is_alive():
+            # new settings: stop the run in progress at its next item and plan again straight away (its wiki
+            # lookups so far are kept)
             self.gearplan_pending = "refresh" if refresh else (getattr(self, "gearplan_pending", False) or True)
+            self.gearplan.cancel = True
             return True
+        self.gearplan.cancel = False
         self.gearplan_from = (self.eqfiles.summary().get("inventory") or {}).get("mtime")
         scribed = [x["name"] for x in (self.eqfiles.get("spellbook") or {}).get("spells", [])]
         settings, level, seen = self.gear_settings(), getattr(self, "level", None), self._seen_loot()
@@ -2757,6 +2767,9 @@ class Engine:
             if again:   # settings changed while it ran
                 self.gearplan_thread = None
                 self.gearplan_start(refresh=again == "refresh")
+            elif self.gearplan.cancel:   # new settings came in just as it finished: plan again with them
+                self.gearplan_thread = None
+                self.gearplan_start()
         self.gearplan.job = {"state": "looking", "done": 0, "total": None}
         self.gearplan_thread = threading.Thread(target=work, daemon=True)
         self.gearplan_thread.start()

@@ -961,6 +961,7 @@ class Planner:
         self.result = None
         self.key = None
         self.aa_ranks = {}       # from the log (set by the caller before a run)
+        self.cancel = False      # set to stop a run early (new settings): it ends at its next item
 
     def _card(self, name, force=False):
         k = name.lower()
@@ -981,6 +982,8 @@ class Planner:
             names = lookup_names(items, library)
             self.job = {"state": "looking", "done": 0, "total": len(names), "phase": "your items"}
             for i, n in enumerate(names):
+                if self.cancel:
+                    return
                 self._card(n, force=refresh)
                 self.job["done"] = i + 1
             self.job = {"state": "planning"}
@@ -993,6 +996,8 @@ class Planner:
             self.job = {"state": "upgrades", "done": 0, "total": len(todo), "phase": "items seen in your logs"}
             seen = {}
             for i, n in enumerate(todo):
+                if self.cancel:
+                    return
                 c = self._card(n)
                 if c:
                     seen[n] = dict(seen_loot[n], drops=c.get("drops"), url=c.get("url"))

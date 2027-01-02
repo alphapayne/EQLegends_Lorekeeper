@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.5"
+VERSION = "1.33.0-beta.6"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -984,6 +984,10 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.6", "2027-01-01", [
+        "[improved] Gear planner: the Stat cap box hints 500+, and a cap under 500 gets a note to check it "
+        "against the game (classic EverQuest's 255 doesn't apply to EverQuest Legends).",
+    ]),
     ("1.33.0-beta.5", "2027-01-01", [
         "[improved] Gear planner: you type your stat cap as the game shows it, and it's used exactly as typed "
         "(before, the planner added Planar Power and reincarnation bonuses on top of it, so a cap you typed from "

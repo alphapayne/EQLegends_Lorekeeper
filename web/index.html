@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.5";
+const UI_VERSION = "1.33.0-beta.6";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -2056,10 +2056,11 @@ function renderGear() {
       <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:0 0 8px">
         <b>Race</b> <select id="gp-race"><option value="">— pick —</option>${ch.races.map(x => `<option${x === ch.race ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>
         <b title="The highest your attributes can go, as the game shows it (with every AA and reincarnation that raises it already counted). Leave it empty for no cap. If one attribute's cap is different, type it in that row's Cap box below.">Stat cap</b>
-        <input id="gp-cap" type="number" min="1" style="width:70px" value="${esc(ch.cap || "")}" placeholder="none">
+        <input id="gp-cap" type="number" min="1" style="width:70px" value="${esc(ch.cap || "")}" placeholder="500+">
         <b title="Keep this many points under each cap for buffs, so the plan doesn't stack gear stats that buffs would push past the cap">Room for buffs</b>
         <input id="gp-buff" type="number" min="0" style="width:60px" value="${esc(st.buff_room || "")}" placeholder="0">
         <span class="muted">Type the cap your game shows; it's used as is.</span>
+        ${[ch.cap, ...Object.values(ch.expected).map(x => x.cap_yours)].some(c => c && c + 0 < 500) ? `<span class="bad">A cap under 500 is lower than EverQuest Legends uses (classic EverQuest's 255 doesn't apply): check it against your game.</span>` : ""}
       </div>
       <table style="margin-bottom:10px"><tr><th class="l">AA (stats and resists)</th><th class="l">Effect</th><th>In your log</th><th>Yours</th></tr>` +
       ch.aas.map(a => `<tr><td class="l">${esc(a.name)}</td><td class="l muted">${esc(a.desc)}</td><td>${a.log != null ? `rank ${a.log}` : `<span class="muted">not seen</span>`}</td>

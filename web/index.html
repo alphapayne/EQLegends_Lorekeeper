@@ -593,7 +593,7 @@ const clock = ts => ts ? new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit
 const dt = ts => ts ? new Date(ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "";
 const coin = c => { c = Math.round(c||0); const p = Math.floor(c/1000), g = Math.floor(c%1000/100), s = Math.floor(c%100/10), k = c%10;
   const parts = []; if (p) parts.push(p.toLocaleString()+"p"); if (g) parts.push(g+"g"); if (s) parts.push(s+"s"); if (k || !parts.length) parts.push(k+"c"); return parts.join(" "); };
-const UI_VERSION = "1.33.0-beta.14";
+const UI_VERSION = "1.33.0-beta.15";
 $("#brand-ver").innerHTML = "v" + esc(UI_VERSION.replace(/-beta\.(\d+)$/, "")) + (/-beta/.test(UI_VERSION) ? ` <span class="badge" style="background:var(--warn,orange);color:#000;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700" title="You're on a beta (test) version: ${esc(UI_VERSION)}">BETA ${esc((UI_VERSION.match(/-beta\.(\d+)$/) || [])[1] || "")}</span>` : "");
 class NetError extends Error {}
 /* success messages clear themselves after 10 seconds (errors stay until replaced) */
@@ -2145,8 +2145,8 @@ function renderGearInner() {
     (effs.length ? `<div class="scroll" style="max-height:420px"><table><tr><th class="l">Effect</th><th class="l">Type</th><th class="l">What it does</th><th class="l">From</th><th>In plan</th><th title="What the planner thinks it's worth, in points">Planner</th><th>Yours</th><th>Must have</th></tr>` +
       effs.map(e => { const p = effPref[e.name] || {};
         return `<tr${e.must || p.must ? ' style="background:var(--panel2)"' : ""}><td class="l">${esc(e.name)}</td><td class="l muted">${esc(GP_KIND[e.type] || e.type)}</td>
-          <td class="l muted" style="max-width:320px">${esc(e.text || "")}</td>
-          <td class="l muted">${e.sources.map(x => `${esc(x.item)}${x.how && x.how !== "Worn" ? ` <span class="pill">${esc(x.how)}</span>` : ""}`).join(", ")}</td>
+          <td class="l muted" style="white-space:normal;min-width:260px;max-width:420px">${esc(e.text || "")}</td>
+          <td class="l muted" style="white-space:normal;min-width:160px;max-width:280px">${e.sources.map(x => `${esc(x.item)}${x.how && x.how !== "Worn" ? ` <span class="pill">${esc(x.how)}</span>` : ""}`).join(", ")}</td>
           <td>${e.in_plan ? '<span class="good">✓</span>' : ""}</td><td class="muted">${num(e.auto)}</td>
           <td><input type="number" style="width:70px" data-gp-effv="${esc(e.name)}" value="${esc(p.value ?? "")}" placeholder="auto"></td>
           <td><input type="checkbox" data-gp-effm="${esc(e.name)}"${p.must ? " checked" : ""}></td></tr>`; }).join("") + `</table></div>`
@@ -2160,7 +2160,7 @@ function renderGearInner() {
     lv.map((x, i) => `<tr><td>${i + 1}</td><td class="l">${itemLink(x.item.replace(/ \+\d+$/, ""))} <span class="muted">${esc(x.slot)}</span></td><td>+${x.from} → +${x.to}</td>
       <td class="good">+${num(x.gain)}${x.unlock_gain ? ` <span class="muted" title="From an exaltation slot this level opens">(${num(x.unlock_gain)} exaltation)</span>` : ""}</td>
       <td>${x.cost.exp != null ? int(x.cost.exp) : "–"}</td>
-      <td class="l">${x.cost.ready ? '<span class="good">ready</span> · ' : ""}<span class="muted">${costCell(x.cost) || "no motes that work at this level"}</span></td>
+      <td class="l" style="white-space:normal;min-width:220px">${x.cost.ready ? '<span class="good">ready</span> · ' : ""}<span class="muted">${costCell(x.cost) || "no motes that work at this level"}</span></td>
       <td class="l muted">${x.opens.map(o => GP_KIND[o] + " slot").join(", ")}</td></tr>`).join("") + `</table>
       <div class="muted" style="margin-top:6px">Ordered by gain for the exp it takes, with the ones your motes and spare copies already cover ("ready") first. A spare copy at +t gives 2^t exp; a mote only works on items below its tier. Mote counts come from your Currencies tab (set your balances there), and each row counts them on its own, so two ready rows may share the same motes.</div>`
     : `<div class="muted">Nothing in the plan gains from another level.</div>`) +
@@ -2170,7 +2170,7 @@ function renderGearInner() {
     (r.upgrades_state !== "done" ? `<div class="muted">${job.state === "upgrades" ? gpJobLine(job) : "Waiting…"}</div>`
       : r.upgrades.length ? `<table><tr><th class="l">Item</th><th class="l">Slot</th><th>Gain at +0</th><th class="l">Replaces</th><th class="l">Drops from</th><th class="l">You saw it drop from</th></tr>` +
         r.upgrades.map(u => `<tr><td class="l">${itemLink(u.item)}</td><td class="l">${esc(u.slot)}</td><td class="good">+${num(u.gain)}</td><td class="l muted">${esc(u.replaces || "empty slot")}${u.replaces_nocard ? ` <span class="pill" title="The wiki has no card for what you wear there, so the gain counts it as nothing">no wiki card</span>` : ""}</td>
-          <td class="l">${(u.drops || []).slice(0, 3).map(z => `${esc(z.zone)}${z.mobs && z.mobs.length ? `: <span class="muted">${esc(z.mobs.slice(0, 3).join(", "))}</span>` : ""}`).join("<br>") || `<span class="muted">not on the wiki yet</span>`}</td>
+          <td class="l" style="white-space:normal;min-width:200px">${(u.drops || []).slice(0, 3).map(z => `${esc(z.zone)}${z.mobs && z.mobs.length ? `: <span class="muted">${esc(z.mobs.slice(0, 3).join(", "))}</span>` : ""}`).join("<br>") || `<span class="muted">not on the wiki yet</span>`}</td>
           <td class="l muted">${esc((u.seen || []).join(", "))}</td></tr>`).join("") + `</table>`
       : `<div class="muted">Nothing that dropped in this log would improve the plan.</div>`) + `</div>`;
   // stats with minimums, and weights

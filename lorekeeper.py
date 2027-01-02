@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 APP = "Lorekeeper"
-VERSION = "1.33.0-beta.14"
+VERSION = "1.33.0-beta.15"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import quests  # noqa: E402  (lives next to this file)
@@ -985,6 +985,11 @@ def migrate_config(cfg):
 
 # Patch notes, newest first. Shown in Settings > Patch notes, and once after an update ("What's new").
 CHANGELOG = [
+    ("1.33.0-beta.15", "2027-01-02", [
+        "[fix] Gear planner: in the Effects table, long \"What it does\" text ran over the From column, and long "
+        "entries in What to level up next and Upgrades to chase were cut off at the edge. They wrap onto more "
+        "lines now.",
+    ]),
     ("1.33.0-beta.14", "2027-01-01", [
         "[fix] Gear planner: its box didn't reach the bottom of the window (it kept a height from before the "
         "window was resized). It now fills the window like the other Character views.",
